@@ -31,10 +31,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- xterm.js terminal assets are embedded in the executable so the app runs
-         as a single self-contained file. At startup they're written to a
-         writable per-user folder and served to the WebView2-hosted terminal
-         pane via a virtual host mapping (see MainWindow.Terminal.cs). -->
+    <!-- Serve the terminal files from embedded resources in the single-file
+         executable (see MainWindow.Terminal.cs). -->
     <EmbeddedResource Include="Assets\terminal\**\*">
       <Link>TerminalAssets\%(Filename)%(Extension)</Link>
       <LogicalName>TfxTerminal.%(Filename)%(Extension)</LogicalName>

@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 using Path = System.IO.Path;
 
 namespace Tfx;
@@ -76,84 +78,98 @@ internal static class CommandRunner
     private static bool HasExtensionFilter(UserCommand command) =>
         command.Extensions.Count > 0 && !command.Extensions.Contains("*");
 
-    /// <summary>
-    /// Builds the fully-substituted command line for <paramref name="command"/>.
-    /// Tokens (path-like tokens are quoted automatically):
-    /// <list type="bullet">
-    /// <item><c>{path}</c> — first selected item's full path (or cwd if none).</item>
-    /// <item><c>{paths}</c> — all selected items, space-separated.</item>
-    /// <item><c>{dir}</c> — the folder the item sits in (parent of the first item).</item>
-    /// <item><c>{name}</c> — file name with extension (e.g. <c>report.pdf</c>).</item>
-    /// <item><c>{stem}</c> — file name without extension (e.g. <c>report</c>).</item>
-    /// <item><c>{ext}</c> — extension without the dot (e.g. <c>pdf</c>); empty for folders.</item>
-    /// <item><c>{cwd}</c> — current folder, regardless of selection.</item>
-    /// <item><c>{scripts}</c> — the user's scripts folder (substituted raw, unquoted).</item>
-    /// </list>
-    /// </summary>
-    public static string BuildCommandLine(UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir)
+    private static (string Executable, string Arguments, string? ScriptPath, bool DirectProcess) PrepareInvocation(
+        UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir, string defaultShell)
     {
         var first = selection.Count > 0 ? selection[0].FullPath : cwd;
-        var dir = selection.Count > 0 ? (Path.GetDirectoryName(first) ?? first) : cwd;
-        var paths = selection.Count > 0
-            ? string.Join(" ", selection.Select(i => Quote(i.FullPath)))
-            : Quote(cwd);
-        var name = Path.GetFileName(first);
-        var stem = Path.GetFileNameWithoutExtension(first);
-        var ext = Path.GetExtension(first).TrimStart('.');
+        var values = new Dictionary<string, string[]>
+        {
+            ["path"] = [first], ["paths"] = selection.Count > 0 ? selection.Select(i => i.FullPath).ToArray() : [cwd],
+            ["cwd"] = [cwd], ["dir"] = [selection.Count > 0 ? Path.GetDirectoryName(first) ?? first : cwd],
+            ["name"] = [Path.GetFileName(first)], ["stem"] = [Path.GetFileNameWithoutExtension(first)],
+            ["ext"] = [Path.GetExtension(first).TrimStart('.')]
+        };
+        // Expand configured environment references before inserting the scripts folder.
+        var template = Environment.ExpandEnvironmentVariables(command.Run);
+        if (template.Contains('\n'))
+        {
+            var (shellExe, _) = SplitCommandLine(command.Shell ?? defaultShell);
+            if (shellExe.Length == 0) shellExe = "powershell.exe";
+            var shell = ShellPath.ForExecutable(shellExe)
+                ?? throw new ArgumentException("Multiline commands require PowerShell, cmd, or Bash configured directly.");
+            var script = ShellScriptTemplate.Expand(template, values, shell, scriptsDir);
+            var (arguments, scriptPath) = PrepareScript(script, shell);
+            return (shellExe, arguments, scriptPath, true);
+        }
 
-        // Substitute {scripts} before env expansion so a scripts path containing
-        // a literal '%' can't be misread as an environment variable.
-        var commandLine = command.Run
-            .Replace("{scripts}", scriptsDir, StringComparison.Ordinal);
-        return Environment.ExpandEnvironmentVariables(commandLine)
-            .Replace("{paths}", paths, StringComparison.Ordinal)
-            .Replace("{path}", Quote(first), StringComparison.Ordinal)
-            .Replace("{cwd}", Quote(cwd), StringComparison.Ordinal)
-            .Replace("{dir}", Quote(dir), StringComparison.Ordinal)
-            .Replace("{name}", Quote(name), StringComparison.Ordinal)
-            .Replace("{stem}", Quote(stem), StringComparison.Ordinal)
-            .Replace("{ext}", Quote(ext), StringComparison.Ordinal);
+        var (executable, args) = SplitCommandLine(template);
+        if (ShellScriptTemplate.HasPathTokens(executable))
+            throw new ArgumentException("The executable must be specified in the command configuration.");
+        executable = executable.Replace("{scripts}", scriptsDir, StringComparison.Ordinal);
+        if (!ShellScriptTemplate.HasPathTokens(args))
+            return (executable, args.Replace("{scripts}", scriptsDir, StringComparison.Ordinal), null, false);
+
+        var extension = Path.GetExtension(executable);
+        if (extension.Length > 0 && !extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".com", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Specify an executable to use path tokens in a single-line command.");
+
+        var shellName = Path.GetFileNameWithoutExtension(executable).ToLowerInvariant();
+        if (shellName is "cmd" or "pwsh" or "powershell" or "bash" or "sh" or "wsl")
+        {
+            var scriptFile = Regex.Match(args,
+                "^(?:(?:-NoProfile|-NoLogo|-NonInteractive|-NoExit|-ExecutionPolicy[ \\t]+[a-z]+)[ \\t]+)*-File[ \\t]+(\"[^\"]+\"|[^ \\t\"]+)(?=[ \\t]|$)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (shellName is not ("pwsh" or "powershell") || !scriptFile.Success
+                || ShellScriptTemplate.HasPathTokens(scriptFile.Groups[1].Value))
+                throw new ArgumentException("Use a multiline command for shell code containing path tokens, or -File to invoke a script.");
+        }
+        return (executable, ShellScriptTemplate.ExpandWindowsArguments(args, values, scriptsDir), null, true);
     }
 
     /// <summary>
-    /// Launches the command as an external process (fire-and-forget via
-    /// ShellExecute). <paramref name="cwd"/> is the current folder, used as the
+    /// Launches the command as an external process (fire-and-forget).
+    /// <paramref name="cwd"/> is the current folder, used as the
     /// working directory and for the <c>{cwd}</c> token.
     /// </summary>
     public static bool Run(UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir, string shellCommandLine, out string? error)
     {
         error = null;
         var workDir = WorkingDirectoryFor(selection, cwd);
-        var commandLine = BuildCommandLine(command, selection, cwd, scriptsDir);
-
-        // A single-line command is split into executable + arguments; a multi-line
-        // command is written to a temp script and run with the command's own
-        // `shell` if set, otherwise the configured [terminal] shell.
-        var (exe, args) = ResolveInvocation(commandLine, command.Shell ?? shellCommandLine);
-        if (string.IsNullOrWhiteSpace(exe))
-        {
-            error = "empty command";
-            return false;
-        }
-
+        string? scriptPath = null;
         try
         {
+            var (exe, args, file, directProcess) = PrepareInvocation(command, selection, cwd, scriptsDir, shellCommandLine);
+            scriptPath = file;
+            if (string.IsNullOrWhiteSpace(exe))
+            {
+                error = "empty command";
+                return false;
+            }
+
             var psi = new ProcessStartInfo(exe)
             {
+                Arguments = args,
                 WorkingDirectory = workDir,
-                UseShellExecute = true
+                UseShellExecute = !directProcess
             };
-            if (!string.IsNullOrEmpty(args))
+            var process = Process.Start(psi);
+            if (scriptPath is not null && process is not null)
             {
-                psi.Arguments = args;
+                _ = CompleteProcessAsync(process, scriptPath, null);
+                scriptPath = null;
             }
-            Process.Start(psi);
+            else process?.Dispose();
             return true;
         }
         catch (Exception ex)
         {
             error = ex.Message;
             return false;
+        }
+        finally
+        {
+            DeleteScript(scriptPath);
         }
     }
 
@@ -175,16 +191,17 @@ internal static class CommandRunner
     {
         error = null;
         var workDir = WorkingDirectoryFor(selection, cwd);
-        var commandLine = BuildCommandLine(command, selection, cwd, scriptsDir);
-        var (exe, args) = ResolveInvocation(commandLine, command.Shell ?? shellCommandLine);
-        if (string.IsNullOrWhiteSpace(exe))
-        {
-            error = "empty command";
-            return false;
-        }
-
+        string? scriptPath = null;
         try
         {
+            var (exe, args, file, _) = PrepareInvocation(command, selection, cwd, scriptsDir, shellCommandLine);
+            scriptPath = file;
+            if (string.IsNullOrWhiteSpace(exe))
+            {
+                error = "empty command";
+                return false;
+            }
+
             var psi = new ProcessStartInfo(exe)
             {
                 Arguments = args,
@@ -196,23 +213,35 @@ internal static class CommandRunner
                 StandardOutputEncoding = System.Text.Encoding.UTF8,
                 StandardErrorEncoding = System.Text.Encoding.UTF8,
             };
-            var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            var process = new Process { StartInfo = psi };
             process.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
             process.ErrorDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
-            process.Exited += (_, _) =>
+            try
             {
-                onExit?.Invoke();
-                process.Dispose();
-            };
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+                process.Start();
+            }
+            catch { process.Dispose(); throw; }
+
+            try
+            {
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+            }
+            finally
+            {
+                _ = CompleteProcessAsync(process, scriptPath, onExit);
+                scriptPath = null;
+            }
             return true;
         }
         catch (Exception ex)
         {
             error = ex.Message;
             return false;
+        }
+        finally
+        {
+            DeleteScript(scriptPath);
         }
     }
 
@@ -229,67 +258,56 @@ internal static class CommandRunner
         return Directory.Exists(dir) ? dir : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     }
 
-    private static string Quote(string value) =>
-        "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
-
-    /// <summary>
-    /// Resolves a command body into (executable, arguments). A single-line body
-    /// is split into program + args. A multi-line body is treated as a script for
-    /// the configured shell (<paramref name="shellCommandLine"/>, e.g. the
-    /// <c>[terminal] shell</c>): it's written to a temp file with an extension and
-    /// invoked in the form that shell expects (PowerShell → .ps1 + -File, cmd →
-    /// .bat + /c, bash → .sh). Tokens are already substituted into the body.
-    /// </summary>
-    private static (string Executable, string Arguments) ResolveInvocation(string commandBody, string shellCommandLine)
+    private static (string Arguments, string ScriptPath) PrepareScript(string script, PathShell shell)
     {
-        if (!commandBody.Contains('\n', StringComparison.Ordinal))
+        var directory = Path.Combine(Path.GetTempPath(), "tfx", "commands");
+        Directory.CreateDirectory(directory);
+        var extension = shell switch
         {
-            return SplitCommandLine(commandBody);
-        }
+            PathShell.Cmd => ".bat",
+            PathShell.Bash => ".sh",
+            _ => ".ps1"
+        };
+        var path = Path.Combine(directory, Guid.NewGuid().ToString("N") + extension);
+        var arguments = shell switch
+        {
+            PathShell.Cmd => "/d /v:off /s /c \"" + ShellPath.Literal(path, shell) + "\"",
+            PathShell.Bash => "-- " + ShellPath.WindowsArgument(path),
+            _ => "-NoProfile -ExecutionPolicy Bypass -File " + ShellPath.WindowsArgument(path)
+        };
+        if (shell == PathShell.Bash) script = script.Replace("\r\n", "\n", StringComparison.Ordinal);
 
+        var created = false;
         try
         {
-            var dir = Path.Combine(Path.GetTempPath(), "tfx", "commands");
-            Directory.CreateDirectory(dir);
-
-            // The shell command line may carry default args (e.g. "powershell.exe
-            // -NoLogo"); take the executable for kind detection.
-            var (shellExe, _) = SplitCommandLine(shellCommandLine);
-            if (string.IsNullOrWhiteSpace(shellExe))
-            {
-                shellExe = "powershell.exe";
-            }
-            var shellName = Path.GetFileNameWithoutExtension(shellExe).ToLowerInvariant();
-
-            string ext, args;
-            switch (shellName)
-            {
-                case "cmd":
-                    ext = ".bat";
-                    args = "/c \"{0}\"";
-                    break;
-                case "bash":
-                case "sh":
-                case "wsl":
-                    ext = ".sh";
-                    args = "\"{0}\"";
-                    break;
-                default: // powershell, pwsh, and anything else → PowerShell-style.
-                    ext = ".ps1";
-                    args = "-NoProfile -ExecutionPolicy Bypass -File \"{0}\"";
-                    break;
-            }
-
-            // Stable name (overwritten each run) keeps the temp folder bounded.
-            var scriptPath = Path.Combine(dir, "command" + ext);
-            File.WriteAllText(scriptPath, commandBody, new System.Text.UTF8Encoding(false));
-            return (shellExe, string.Format(args, scriptPath));
+            using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            created = true;
+            // Windows PowerShell requires a BOM to read the script as UTF-8.
+            using var writer = new StreamWriter(file, new UTF8Encoding(shell == PathShell.PowerShell));
+            writer.Write(script);
+            return (arguments, path);
         }
         catch
         {
-            // Fall back to single-line interpretation if the temp write fails.
-            return SplitCommandLine(commandBody);
+            if (created) DeleteScript(path);
+            throw;
         }
+    }
+
+    private static async Task CompleteProcessAsync(Process process, string? scriptPath, Action? onExit)
+    {
+        using (process)
+        {
+            try { await process.WaitForExitAsync().ConfigureAwait(false); }
+            finally { DeleteScript(scriptPath); }
+        }
+        onExit?.Invoke();
+    }
+
+    private static void DeleteScript(string? path)
+    {
+        if (path is null) return;
+        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>
@@ -297,7 +315,7 @@ internal static class CommandRunner
     /// keeps a spaced executable path intact; otherwise the first whitespace run
     /// separates the two.
     /// </summary>
-    private static (string Executable, string Arguments) SplitCommandLine(string commandLine)
+    internal static (string Executable, string Arguments) SplitCommandLine(string commandLine)
     {
         var s = commandLine.TrimStart();
         if (s.Length == 0)
@@ -317,7 +335,7 @@ internal static class CommandRunner
             return (s.Trim('"'), "");
         }
 
-        var space = s.IndexOf(' ');
+        var space = s.IndexOfAny([' ', '\t']);
         return space < 0 ? (s, "") : (s[..space], s[(space + 1)..].TrimStart());
     }
 }

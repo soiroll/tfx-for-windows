@@ -15,6 +15,7 @@ namespace Tfx;
 public partial class MainWindow
 {
     private ConPty? _terminalPty;
+    private PathShell? _terminalDropShell;
     private bool _terminalStarted;
     private bool _terminalWebReady;        // xterm page loaded, waiting for init
     private bool _terminalInitSent;        // init message dispatched
@@ -243,46 +244,45 @@ public partial class MainWindow
         return _terminalWebInit;
     }
 
-    /// <summary>
-    /// Writes the embedded xterm.js assets (terminal.html, xterm.js, css, addons)
-    /// to a writable per-user folder and returns its path. Single-file publish
-    /// can't expose them as loose files next to the exe, so they ship as
-    /// <c>EmbeddedResource</c> (logical name <c>TfxTerminal.*</c>) and are
-    /// extracted here. Files are rewritten when missing or a different size, so a
-    /// new app version refreshes them.
-    /// </summary>
-    private static string ExtractTerminalAssets()
+    private static bool IsTerminalOrigin(Uri uri) => uri.Scheme == "https"
+        && uri.Host == TerminalAssetHost && uri.IsDefaultPort && uri.UserInfo.Length == 0;
+
+    // Isolate the embedded terminal from data the old virtual host could have saved.
+    private const string TerminalAssetHost = "tfx-terminal.invalid";
+
+    private static bool IsTerminalDocument(string source) => Uri.TryCreate(source, UriKind.Absolute, out var uri)
+        && IsTerminalOrigin(uri) && uri.AbsolutePath == "/terminal.html";
+
+    private static void ServeTerminalResource(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args)
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "tfx", "terminal");
-        Directory.CreateDirectory(dir);
-
-        var asm = typeof(MainWindow).Assembly;
-        const string prefix = "TfxTerminal.";
-        foreach (var resource in asm.GetManifestResourceNames())
+        if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri) || !IsTerminalOrigin(uri)
+            || args.Request.Method != "GET")
         {
-            if (!resource.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                continue;
-            }
-            var fileName = resource[prefix.Length..];
-            var target = Path.Combine(dir, fileName);
-
-            using var stream = asm.GetManifestResourceStream(resource);
-            if (stream is null)
-            {
-                continue;
-            }
-            // Skip rewrite when the on-disk file already matches the embedded size.
-            if (File.Exists(target) && new FileInfo(target).Length == stream.Length)
-            {
-                continue;
-            }
-            using var file = File.Create(target);
-            stream.CopyTo(file);
+            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            return;
         }
-        return dir;
+
+        var name = uri.AbsolutePath switch
+        {
+            "/terminal.html" => "terminal.html",
+            "/xterm.js" => "xterm.js",
+            "/xterm.css" => "xterm.css",
+            "/addon-fit.js" => "addon-fit.js",
+            "/addon-unicode11.js" => "addon-unicode11.js",
+            _ => null
+        };
+        if (name is null)
+        {
+            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            return;
+        }
+        // WebView2 retains the response stream until it has consumed the body.
+        // Serving assembly bytes avoids writable cached script files entirely.
+        var body = typeof(MainWindow).Assembly.GetManifestResourceStream("TfxTerminal." + name);
+        var type = name.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript"
+            : name.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : "text/html";
+        args.Response = core.Environment.CreateWebResourceResponse(body, body is null ? 404 : 200,
+            body is null ? "Not Found" : "OK", "Content-Type: " + type + "\r\nCache-Control: no-store");
     }
 
     /// <summary>
@@ -320,57 +320,41 @@ public partial class MainWindow
         settings.IsStatusBarEnabled = false;
         settings.AreBrowserAcceleratorKeysEnabled = false;
         settings.IsZoomControlEnabled = false;
+        settings.AreHostObjectsAllowed = false;
 
-        // Serve the bundled xterm assets from a virtual host. The assets are
-        // embedded in the executable (single-file friendly) and extracted to a
-        // writable per-user folder on demand. Allow lets our own page read its
-        // sibling files; the host name isn't real so cross-origin requests can't
-        // reach it.
-        var assetDir = ExtractTerminalAssets();
-        core.SetVirtualHostNameToFolderMapping(
-            "tfx.terminal", assetDir, CoreWebView2HostResourceAccessKind.Allow);
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested += (_, e) => ServeTerminalResource(core, e);
+        core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
+        core.FrameNavigationStarting += (_, e) => e.Cancel = true;
+        core.DownloadStarting += (_, e) => e.Cancel = true;
 
         core.WebMessageReceived += Terminal_WebMessageReceived;
         core.NavigationStarting += (_, e) =>
         {
-            if (!e.Uri.StartsWith("https://tfx.terminal/", StringComparison.OrdinalIgnoreCase))
+            if (!IsTerminalDocument(e.Uri))
             {
                 e.Cancel = true;
             }
         };
-        // Allow the xterm page to read the clipboard for Ctrl+V paste. Only the
-        // clipboard-read permission is granted; everything else stays default.
+        // Allow the loaded xterm page to read the clipboard for Ctrl+V paste.
         core.PermissionRequested += (_, e) =>
         {
-            if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead)
-            {
-                e.State = CoreWebView2PermissionState.Allow;
-            }
+            e.SavesInProfile = false;
+            e.State = IsTerminalDocument(core.Source) && Uri.TryCreate(e.Uri, UriKind.Absolute, out var origin)
+                && IsTerminalOrigin(origin) && e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead
+                ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
         };
 
-        // Cache-bust by the page's byte length so an updated terminal.html is
-        // always re-fetched (WebView2 otherwise serves the previously cached page
-        // from the virtual host, masking changes across versions).
-        var token = GetTerminalAssetToken(assetDir);
-        core.Navigate($"https://tfx.terminal/terminal.html?v={token}");
+        core.Navigate($"https://{TerminalAssetHost}/terminal.html");
         return true;
-    }
-
-    private static string GetTerminalAssetToken(string assetDir)
-    {
-        try
-        {
-            return new FileInfo(Path.Combine(assetDir, "terminal.html")).Length.ToString();
-        }
-        catch
-        {
-            return "0";
-        }
     }
 
     /// <summary>Messages from the xterm.js page (loaded / ready / input / resize / error).</summary>
     private void Terminal_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
+        if (!IsTerminalDocument(e.Source)) return;
         string json;
         try { json = e.TryGetWebMessageAsString(); }
         catch { return; }
@@ -624,6 +608,7 @@ public partial class MainWindow
 
         var cwd = ResolveTerminalCwd();
         var commandLine = ResolveTerminalShell();
+        var dropShell = ShellPath.ForExecutable(CommandRunner.SplitCommandLine(commandLine).Executable);
         _terminalShellKind = DetectShellKind(commandLine);
         commandLine = InjectCwdReporting(commandLine, _terminalShellKind);
         try
@@ -632,12 +617,14 @@ public partial class MainWindow
             _terminalPty.OutputReceived += OnTerminalPtyOutput;
             _terminalPty.Exited += OnTerminalExited;
             _terminalPty.Start(commandLine, cwd, _terminalCols, _terminalRows);
+            _terminalDropShell = dropShell;
         }
         catch (Exception ex)
         {
             SetStatus(Loc.F("Terminal failed to start: {0}", ex.Message));
             _terminalPty?.Dispose();
             _terminalPty = null;
+            _terminalDropShell = null;
         }
     }
 
@@ -1395,6 +1382,7 @@ public partial class MainWindow
         // The shell is gone; the next open must explicitly request it again (so
         // reopening only for command Output doesn't resurrect a shell).
         _shellRequested = false;
+        _terminalDropShell = null;
         // Drop the tracked cwd so a fresh shell starts without a stale value.
         _terminalTrackedCwd = null;
         if (_terminalPty is not null)
@@ -1484,8 +1472,8 @@ public partial class MainWindow
 
     /// <summary>
     /// Writes the dropped files' full paths to the shell as if typed at the
-    /// prompt. Paths containing spaces are double-quoted (valid for both cmd and
-    /// PowerShell); multiple paths are space-separated with a trailing space.
+    /// prompt as shell literals; multiple paths are separated by spaces.
+    /// No command terminator is sent.
     /// </summary>
     private void Terminal_FileDrop(object sender, DragEventArgs e)
     {
@@ -1500,15 +1488,21 @@ public partial class MainWindow
             return;
         }
 
-        var text = string.Join(" ", paths.Select(QuoteShellPath)) + " ";
-        _terminalPty.Write(text);
+        try
+        {
+            var shell = _terminalDropShell
+                ?? throw new ArgumentException("Path drops require PowerShell, cmd, or Bash configured directly.");
+            var text = string.Join(" ", paths.Select(path => ShellPath.Literal(path, shell))) + " ";
+            _terminalPty.Write(text);
+        }
+        catch (ArgumentException ex)
+        {
+            SetStatus(ex.Message);
+            return;
+        }
         Terminal.Focus();
         PostToTerminal(new { type = "focus" });
     }
-
-    /// <summary>Double-quotes a path if it contains whitespace.</summary>
-    private static string QuoteShellPath(string path) =>
-        path.Any(char.IsWhiteSpace) ? $"\"{path}\"" : path;
 
     /// <summary>
     /// Runs a user-defined command (with <c>terminal = true</c>) and streams its

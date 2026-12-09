@@ -433,7 +433,7 @@ If `background` is **omitted**, the terminal surface is transparent and follows 
 
 `brightBlack` is the color PowerShell's PSReadLine uses for its inline history prediction. The built-in default is already dimmed (`#5A5A5A`); lower it (e.g. `#3C3C3C`) to make the suggestion preview more subtle, or raise it to make it more visible.
 
-Dragging files or folders from a file pane onto the terminal types their full paths at the prompt (space-separated; paths with spaces are double-quoted).
+Drop files or folders onto an empty prompt in the built-in PowerShell, cmd, or Bash/sh terminal. tfx inserts the paths using the startup shell's quoting rules. The drop leaves the input ready for you to review and submit.
 
 #### Built-in terminal operations
 
@@ -469,8 +469,8 @@ User-defined commands shown in the file-pane context menu. Each entry runs an ex
 
 ```toml
 [[commands]]
-name = "Open in VS Code"
-run = "code {path}"
+name = "Open in Notepad"
+run = "notepad.exe {path}"
 
 [[commands]]
 name = "Optimize PNG"
@@ -528,7 +528,7 @@ dir /b {cwd}
 '''
 ```
 
-Inside the script the tokens (`{path}`, `{paths}`, `{stem}`, …) expand to quoted strings, so `$f = {path}` becomes e.g. `$f = "C:\pics\a.png"`.
+Use path tokens (`{path}`, `{paths}`, `{stem}`, …) as complete, unquoted arguments or expressions. tfx formats each value as a literal for PowerShell, cmd, or Bash/sh. For example, `$f = {path}` becomes `$f = 'C:\pics\a.png'` in PowerShell. Use ordinary script syntax for these tokens. Quoted tokens and special quoting constructs such as here-strings are rejected. cmd also rejects paths containing shell metacharacters it can expand.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -542,7 +542,9 @@ Inside the script the tokens (`{path}`, `{paths}`, `{stem}`, …) expand to quot
 | `shortcut` | string | (none) | Keyboard shortcut, same grammar as `[shortcuts]` (e.g. `"ctrl+shift+g"`). Pressing it runs the command when the current context matches its filters. Shown in the context menu next to the command name. Command shortcuts take precedence over built-in ones. |
 | `shell` | string | (none) | Shell used to run a multi-line `run` script for this command (e.g. `"cmd"`, `"pwsh.exe -NoLogo"`, `"bash"`). Overrides `[terminal] shell` for this command only. Ignored for single-line commands (which name their own executable). |
 
-Tokens substituted in `run` (path tokens are double-quoted automatically):
+In a single-line command, use path tokens as complete, unquoted arguments to a directly launched executable. PowerShell `-File` can pass them to a fixed script path. Use the multi-line form for inline shell code or configure the actual executable if a launcher only provides a batch wrapper.
+
+Tokens substituted in `run`:
 
 - `{path}` — the first selected item's full path (or the current folder when nothing is selected).
 - `{paths}` — every selected item, space-separated (or the current folder when nothing is selected).

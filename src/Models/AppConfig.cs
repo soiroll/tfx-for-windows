@@ -925,8 +925,8 @@ public sealed class AppConfig
         # extensions (omit or ["*"] = all), target = file|folder|any,
         # selection = single|multiple|any.
         # [[commands]]
-        # name = "Open in VS Code"
-        # run = "code {path}"
+        # name = "Open in Notepad"
+        # run = "notepad.exe {path}"
         # [[commands]]
         # name = "Count lines"
         # run = "pwsh -NoProfile -File \"{scripts}\\wc.ps1\" {paths}"
