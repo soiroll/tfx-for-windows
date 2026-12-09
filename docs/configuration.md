@@ -281,6 +281,17 @@ Paths can be absolute paths, environment-variable paths such as `%USERPROFILE%\D
 geometry = "1200x800+100+50"
 ```
 
+### `[git]`
+
+Choose the working trees where tfx should automatically refresh Git badges and the branch label. The default list is empty.
+
+```toml
+[git]
+trustedRoots = ["C:/source/my-repo", "~/source/another-repo"]
+```
+
+Use the path of each working-tree root that contains its `.git` directory or file, with the same letter case shown by Explorer. An entry applies to that repository only. Git reads repository configuration, so add only working trees whose origin you trust. Changes take effect when you save the file.
+
 ### `[shortcuts]`
 
 Shortcuts are written with Windows-native modifier names.

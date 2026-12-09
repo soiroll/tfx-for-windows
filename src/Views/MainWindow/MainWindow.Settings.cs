@@ -249,6 +249,7 @@ public partial class MainWindow
             return; // touched but unchanged
         }
         _lastConfigText = text;
+        var previousTrustedRoots = _config.TrustedGitRoots;
 
         try
         {
@@ -262,6 +263,11 @@ public partial class MainWindow
         }
 
         ApplyLoadedConfig();
+        if (!previousTrustedRoots.SetEquals(_config.TrustedGitRoots))
+        {
+            RefreshGitStatusForPane(Pane.Left);
+            RefreshGitStatusForPane(Pane.Right);
+        }
 
         // Refresh the UI surfaces derived from config values: pane header
         // brushes, toolbar tooltips (embedded shortcut text), and the live

@@ -34,14 +34,13 @@ public partial class MainWindow
 
     /// <summary>
     /// Called from <c>Navigate</c> after the new path is set. Walks for a
-    /// <c>.git</c> ancestor and, if found, kicks off a background
-    /// <c>git status</c>. When the path is outside a working copy, clears any
-    /// previous Git state and badges for that pane.
+    /// <c>.git</c> ancestor and starts a background <c>git status</c> only for
+    /// explicitly trusted roots. Otherwise clears Git state for this pane.
     /// </summary>
     private void RefreshGitStatusForPane(Pane pane)
     {
         var path = PathOf(pane);
-        var root = GitStatusReader.FindRoot(path);
+        var root = GitWorkingTree.FindTrustedRoot(path, _config.TrustedGitRoots);
 
         if (root is null)
         {
@@ -53,7 +52,7 @@ public partial class MainWindow
             return;
         }
 
-        SetGitState(pane, root, GetGitStatus(pane));
+        SetGitState(pane, root, root == GetGitRoot(pane) ? GetGitStatus(pane) : null);
         EnsureGitRootWatcher(pane, root);
         _ = FetchGitStatusAsync(pane, root);
     }
@@ -67,6 +66,7 @@ public partial class MainWindow
         // re-navigation may have disposed `cts` — reading cts.Token at that
         // point throws ObjectDisposedException into an unobserved task.
         var token = cts.Token;
+        var trustedRoots = _config.TrustedGitRoots;
         if (pane == Pane.Left) _leftGitCts = cts;
         else _rightGitCts = cts;
 
@@ -77,7 +77,7 @@ public partial class MainWindow
             // process spawn itself (before its first await) would otherwise run
             // synchronously on the caller. This handler is invoked on the UI
             // thread for every navigation, tab switch and external change.
-            status = await Task.Run(() => GitStatusReader.ReadAsync(root, token), token);
+            status = await Task.Run(() => GitStatusReader.ReadAsync(root, trustedRoots, token), token);
         }
         catch (OperationCanceledException)
         {

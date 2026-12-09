@@ -396,7 +396,8 @@ public partial class MainWindow
             return;
         }
 
-        var isGitRepo = GetGitRoot(ActivePane) is not null;
+        var isGitRepo = _config.Commands.Exists(command => command.RequireGit)
+            && GitWorkingTree.FindRoot(PathOf(ActivePane)) is not null;
         var matching = _config.Commands.Where(c => CommandRunner.Matches(c, selection, isGitRepo)).ToList();
         if (matching.Count == 0)
         {

@@ -7,10 +7,8 @@ namespace Tfx;
 
 internal static class GitStatusReader
 {
-    // Resolve `git.exe` once via PATH at first use, cache the absolute path.
-    // Beyond this point we always invoke that pinned path, so a later
-    // PATH-shadowing `git.exe` in the user's CWD or a writable PATH entry
-    // can't hijack the call. Set to a sentinel "" if not found.
+    // Cache the first Git in an absolute PATH directory. Relative PATH entries
+    // can resolve against the folder from which the application was launched.
     private static string? _resolvedGitPath;
     private static readonly object GitPathLock = new();
 
@@ -27,7 +25,12 @@ internal static class GitStatusReader
                 var pathVar = Environment.GetEnvironmentVariable("PATH") ?? "";
                 foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
                 {
-                    var candidate = Path.Combine(dir.Trim(), "git.exe");
+                    var directory = dir.Trim().Trim('"');
+                    if (!Path.IsPathFullyQualified(directory))
+                    {
+                        continue;
+                    }
+                    var candidate = Path.Combine(directory, "git.exe");
                     if (File.Exists(candidate))
                     {
                         _resolvedGitPath = candidate;
@@ -43,43 +46,17 @@ internal static class GitStatusReader
         }
     }
 
-    /// <summary>
-    /// Walks up from <paramref name="path"/> looking for a <c>.git</c> entry
-    /// (directory or file). Returns the directory that contains <c>.git</c>,
-    /// or <c>null</c> if not inside a Git working copy.
-    /// </summary>
-    public static string? FindRoot(string? path)
+    public static async Task<GitWorkingCopyStatus?> ReadAsync(
+        string root,
+        IReadOnlySet<string> trustedRoots,
+        CancellationToken cancellationToken)
     {
-        if (string.IsNullOrEmpty(path))
-        {
-            return null;
-        }
-        if (ArchivePath.Contains(path))
+        cancellationToken.ThrowIfCancellationRequested();
+        if (GitWorkingTree.FindTrustedRoot(root, trustedRoots) != root)
         {
             return null;
         }
 
-        try
-        {
-            var dir = new DirectoryInfo(path);
-            while (dir is not null)
-            {
-                var git = Path.Combine(dir.FullName, ".git");
-                if (Directory.Exists(git) || File.Exists(git))
-                {
-                    return dir.FullName;
-                }
-                dir = dir.Parent;
-            }
-        }
-        catch
-        {
-        }
-        return null;
-    }
-
-    public static async Task<GitWorkingCopyStatus?> ReadAsync(string root, CancellationToken cancellationToken)
-    {
         using var _ = PerformanceTrace.Begin($"git status({Path.GetFileName(root)})");
         var gitExe = ResolveGitExe();
         if (gitExe is null)
@@ -97,10 +74,18 @@ internal static class GitStatusReader
             process.StartInfo.RedirectStandardError = true;
             process.StartInfo.StandardOutputEncoding = Encoding.UTF8;
             process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
-            // Belt-and-braces hardening against malicious repository configs
-            // (CVE-2022-24765 class). Disable filesystem-monitor hooks, all
-            // hooks, file:// protocol fetches and prevent any executable lookup
-            // from inside the repo via override config.
+            // Keep a shell's repository overrides from redirecting this scan.
+            process.StartInfo.Environment.Remove("GIT_DIR");
+            process.StartInfo.Environment.Remove("GIT_COMMON_DIR");
+            process.StartInfo.Environment.Remove("GIT_WORK_TREE");
+            process.StartInfo.Environment.Remove("GIT_INDEX_FILE");
+            if (Path.GetDirectoryName(root) is { } parent)
+            {
+                process.StartInfo.Environment["GIT_CEILING_DIRECTORIES"] = parent;
+            }
+            // These settings reduce side effects within repositories the user
+            // trusts. Git still reads the repository's own configuration.
+            process.StartInfo.ArgumentList.Add("--no-optional-locks");
             process.StartInfo.ArgumentList.Add("-c");
             process.StartInfo.ArgumentList.Add("core.fsmonitor=");
             process.StartInfo.ArgumentList.Add("-c");
@@ -122,7 +107,12 @@ internal static class GitStatusReader
 
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 process.Start();
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {

@@ -81,11 +81,12 @@ public partial class MainWindow
         }
 
         var selection = ActiveSelectedItems().Where(i => !i.IsParent).ToList();
-        var isGitRepo = GetGitRoot(ActivePane) is not null;
+        bool? isGitRepo = null;
         foreach (var command in _config.Commands)
         {
             if (command.Shortcut is { } sc && sc.Matches(e) &&
-                CommandRunner.Matches(command, selection, isGitRepo))
+                CommandRunner.Matches(command, selection, command.RequireGit &&
+                    (isGitRepo ??= GitWorkingTree.FindRoot(PathOf(ActivePane)) is not null)))
             {
                 ExecuteUserCommand(command, selection);
                 return true;
