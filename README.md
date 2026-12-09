@@ -427,8 +427,8 @@ tfx renders the first page of a PDF in the preview pane. Multiple renderer stage
 | --- | --- | --- |
 | Disk cache | `%LocalAppData%\tfx\pdf-cache\<sha256>.png` (up to 200 entries, LRU) | Whenever a previously-rendered PDF is selected — survives app restarts |
 | Shell cache (read-only) | Windows thumbnail cache that Explorer / other apps populated | Always |
-| External `pdftoppm` | User-pinned path, then `%PATH%`, then well-known install locations | When a vendor-verified `pdftoppm.exe` is found |
-| `Windows.Data.Pdf` | OS-shipped PDFium-derived renderer | When no external `pdftoppm` was found (fallback) |
+| External `pdftoppm` | User-pinned path, then `%PATH%`, then well-known install locations | When detection is enabled or a path is configured, and the executable's metadata matches |
+| `Windows.Data.Pdf` | OS-shipped PDFium-derived renderer | When the earlier stages did not produce a preview |
 | Shell thumbnail provider (in-process) | Adobe / Foxit / Edge etc. registered shell extension | Only when `AllowShellPdfThumbnail` is `true` (default) |
 
 ### External `pdftoppm` auto-detection
@@ -445,7 +445,7 @@ When `PdfRendererPath` is empty, tfx searches the following locations (in order)
 8. `%UserProfile%\miniforge3\Library\bin\pdftoppm.exe`
 9. `%UserProfile%\anaconda3\Library\bin\pdftoppm.exe`
 
-Set `PdfRendererPath` in `settings.json` to an absolute path (with `\\` escapes) to override the auto-detection. The external renderer runs in a separate process with a [Job Object](https://learn.microsoft.com/windows/win32/procthread/job-objects) limit of 256 MB and an 8-second timeout, killed automatically when tfx exits.
+Set `PdfRendererPath` in `settings.json` to an absolute path (with `\\` escapes) to use a specific renderer. Set `AutoDetectPdfRenderer` to `false` to disable discovery via PATH and common locations. To skip the external stage entirely, also clear `PdfRendererPath`. The metadata check identifies candidate executables by their declared product details. A [Job Object](https://learn.microsoft.com/windows/win32/procthread/job-objects) limits the renderer's memory to 256 MB and manages child process lifetime. The renderer uses an 8-second timeout and runs with the user's filesystem and network permissions.
 
 ### Built-in `Windows.Data.Pdf`
 
@@ -461,14 +461,14 @@ The shell thumbnail provider (Stage 5) returns `0x8004B2xx` errors for OneDrive 
 
 - Delete-like operations move to the Recycle Bin by default. Use `Shift + Delete` for permanent removal.
 - Cross-volume directory moves are handled via `Microsoft.VisualBasic.FileIO.FileSystem.MoveDirectory`, which falls back to copy + delete.
-- PDF preview pipeline is documented under [PDF preview](#pdf-preview). Short version: cache → external `pdftoppm` (auto-detected) → built-in `Windows.Data.Pdf` → shell thumbnail provider. Each layer can be disabled individually via settings.
+- PDF preview settings and renderer order are documented under [PDF preview](#pdf-preview).
 - Text preview detects UTF-8 with/without BOM, UTF-16 with BOM, EUC-JP, ISO-2022-JP (JIS), and Shift_JIS, and shows the detected encoding and newline style.
-- Markdown (`.md`) and HTML (`.html`, `.htm`) previews render via the embedded WebView2 control; a toggle button in the preview header switches between rendered view and source. Requires the Microsoft Edge WebView2 runtime (preinstalled on Windows 11). The preview WebView2 has JavaScript disabled (`IsScriptEnabled=false`), Markdown is rendered with `Markdig.DisableHtml()` to strip inline `<script>` / `javascript:`, and rendered output is wrapped in a strict CSP (`default-src 'none'; img-src data:; style-src 'unsafe-inline'`) so a hostile `.md` / `.html` cannot exfiltrate files or perform network requests.
+- Markdown (`.md`) and HTML (`.html`, `.htm`) previews render via WebView2 with scripts, navigation, frames, new windows and downloads disabled. **Load images** allows HTTPS images for the current render and embeds local images within the document size limit. Local image paths through network drives, UNC shares or links are skipped. Use the toggle in the preview header to show the source.
 - Video previews are not implemented.
 - Inline rename (`F2`) is wired to the active Details view.
 - The DataGrid header drag-reorder is disabled by default style; use the Columns popup to keep both panes in sync.
 - Network locations work if mounted as drives or by typing UNC paths in the address bar.
-- Zip browsing is read-only. Entries previewed or opened are extracted on demand to `%TEMP%\tfx\archive-<id>\…` and the folder is cleaned up when the window closes. Nested zips are not auto-mounted; opening a `.zip` inside an archive extracts it first.
+- ZIP browsing is read-only. Opening, copying or dragging entries from an archive extracts them to `%TEMP%\tfx\archive-<id>\…`, with a limit of 100,000 entries and 10 GiB per temporary extraction. The folder is cleaned up when the window closes. Full ZIP extraction checks paths and stages entries before publishing the destination folder. Opening a nested ZIP extracts it first.
 - The configured terminal command is started via `ShellExecute`, so executables on `PATH`, registered app aliases (e.g. `wt`, `pwsh`, `code`), and `.cmd` / `.bat` / `.lnk` targets all work. If the configured command fails to start, the launcher silently falls back to `powershell.exe` so the user is never stuck with a broken configuration.
 - **"Sync file list to terminal folder" — cwd detection:** tfx resolves the terminal's current directory without printing anything to the prompt. For its built-in **PowerShell** it automatically injects an invisible `OSC 9;9` cwd reporter at startup (passed as `-EncodedCommand`, run after your profile so it wraps oh-my-posh / Starship / a custom prompt, and only for real filesystem locations); tfx strips that sequence from the display, so nothing is shown. It also honours `OSC 7` / `OSC 9;9` emitted by any shell integration (Windows Terminal, oh-my-posh, Starship, …). Under wtmux it queries wtmux out-of-band (see below). Only when none of these is available — e.g. `cmd` or a custom shell that emits no cwd sequence — does it fall back to a visible `[tfx:cwd]…[tfx:end]` command. tfx navigates only when the resolved path is an existing directory.
 - **"Sync file list to terminal folder" under wtmux:** when running [wtmux](https://github.com/fukuyori/wtmux) in the built-in terminal, tfx reads the current path from wtmux (`display-message -p '#{pane_current_path}'`). For wtmux to know the path, enable its prompt hook — set `cwd_prompt_hook = true` in wtmux's `config.toml`, or run `wtmux -P on` at startup. Without the hook wtmux reports its startup directory, so the sync lands on the wrong folder. The prompt hook wraps the shell prompt and emits an `OSC 9;9` cwd notification on each prompt; it applies to PowerShell / cmd but not custom shells (e.g. `wsl.exe`), and it can interact with tools that replace the prompt or with raw-escape logging — see the wtmux docs for details. tfx itself only navigates when the reported path is an existing directory, so a non-filesystem or stale path is ignored rather than causing a wrong jump.

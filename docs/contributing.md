@@ -56,6 +56,19 @@ dotnet run --project Tfx.csproj -- "C:\path\to\folder"
 
 The first command-line argument, when it points at an existing directory, becomes the initial folder of the left pane. See `README.md` for the full initial-folder resolution order.
 
+CI restores the dependency graph from the checked-in `packages.lock.json` files and fails on NuGet Audit warnings. When intentionally updating a dependency, run `dotnet restore tfx.sln --force-evaluate` and review the lock-file diff with the package reference change.
+
+### Bundled terminal assets
+
+The embedded dependencies under `Assets/terminal/` match the following npm distribution files. Compare the SHA-256 hashes when auditing or replacing these assets. `terminal.html` is maintained in this repository.
+
+| File | npm distribution | SHA-256 |
+| --- | --- | --- |
+| `xterm.js` | `xterm@5.3.0`, `lib/xterm.js` | `f0aea0f75f48559013ae6643c2479dd737d26da42d5524e6d2b70915ae6523c7` |
+| `xterm.css` | `xterm@5.3.0`, `css/xterm.css` | `832f3f2c603b43ad4351ff04970150cc7a873014276db126a6065c6dd81e4872` |
+| `addon-fit.js` | `xterm-addon-fit@0.8.0`, `lib/xterm-addon-fit.js` | `10f3194c5f17c1786fb7d5db865c1ec8539b6736a318063fd38bdaaf7c46848f` |
+| `addon-unicode11.js` | `xterm-addon-unicode11@0.6.0`, `lib/xterm-addon-unicode11.js` | `ab10d83642883e5e17ea741cd5b6e5f8c0f6a06e3271f2f0c0e043be4fc5e738` |
+
 ---
 
 ## Tests
@@ -116,7 +129,7 @@ When tracing is on, `PerformanceTrace.Begin(...)` and `Measure(...)` calls in ho
 
 1. Checkout
 2. Setup .NET 10 SDK
-3. `dotnet restore tfx.sln`
+3. `dotnet restore tfx.sln --locked-mode` with audit enabled for direct and transitive dependencies.
 4. `dotnet build tfx.sln --configuration Release --no-restore`
 5. `dotnet test Tfx.Tests/Tfx.Tests.csproj --configuration Release --no-build` with TRX output
 6. Upload `artifacts/test-results/` as a `test-results` artifact (7-day retention)

@@ -22,7 +22,7 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore tfx.sln
+        run: dotnet restore tfx.sln --locked-mode -p:NuGetAuditMode=all -warnaserror:NU1900,NU1901,NU1902,NU1903,NU1904,NU1905
 
       - name: Build
         run: dotnet build tfx.sln --configuration Release --no-restore
