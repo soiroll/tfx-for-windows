@@ -132,46 +132,8 @@ internal static class CommandRunner
     /// <paramref name="cwd"/> is the current folder, used as the
     /// working directory and for the <c>{cwd}</c> token.
     /// </summary>
-    public static bool Run(UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir, string shellCommandLine, out string? error)
-    {
-        error = null;
-        var workDir = WorkingDirectoryFor(selection, cwd);
-        string? scriptPath = null;
-        try
-        {
-            var (exe, args, file, directProcess) = PrepareInvocation(command, selection, cwd, scriptsDir, shellCommandLine);
-            scriptPath = file;
-            if (string.IsNullOrWhiteSpace(exe))
-            {
-                error = "empty command";
-                return false;
-            }
-
-            var psi = new ProcessStartInfo(exe)
-            {
-                Arguments = args,
-                WorkingDirectory = workDir,
-                UseShellExecute = !directProcess
-            };
-            var process = Process.Start(psi);
-            if (scriptPath is not null && process is not null)
-            {
-                _ = CompleteProcessAsync(process, scriptPath, null);
-                scriptPath = null;
-            }
-            else process?.Dispose();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-            return false;
-        }
-        finally
-        {
-            DeleteScript(scriptPath);
-        }
-    }
+    public static bool Run(UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir, string shellCommandLine, out string? error) =>
+        Start(command, selection, cwd, scriptsDir, shellCommandLine, null, null, out error);
 
     /// <summary>
     /// Runs the command with its stdout/stderr redirected, streaming each line to
@@ -187,14 +149,19 @@ internal static class CommandRunner
         string shellCommandLine,
         Action<string> onLine,
         Action? onExit,
-        out string? error)
+        out string? error) =>
+        Start(command, selection, cwd, scriptsDir, shellCommandLine, onLine, onExit, out error);
+
+    private static bool Start(
+        UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir,
+        string shellCommandLine, Action<string>? onLine, Action? onExit, out string? error)
     {
         error = null;
         var workDir = WorkingDirectoryFor(selection, cwd);
         string? scriptPath = null;
         try
         {
-            var (exe, args, file, _) = PrepareInvocation(command, selection, cwd, scriptsDir, shellCommandLine);
+            var (exe, args, file, directProcess) = PrepareInvocation(command, selection, cwd, scriptsDir, shellCommandLine);
             scriptPath = file;
             if (string.IsNullOrWhiteSpace(exe))
             {
@@ -202,35 +169,38 @@ internal static class CommandRunner
                 return false;
             }
 
-            var psi = new ProcessStartInfo(exe)
+            var startInfo = new ProcessStartInfo(exe)
             {
                 Arguments = args,
                 WorkingDirectory = workDir,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                StandardOutputEncoding = System.Text.Encoding.UTF8,
-                StandardErrorEncoding = System.Text.Encoding.UTF8,
+                UseShellExecute = onLine is null && !directProcess
             };
-            var process = new Process { StartInfo = psi };
-            process.OutputDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
-            process.ErrorDataReceived += (_, e) => { if (e.Data is not null) onLine(e.Data); };
-            try
-            {
-                process.Start();
-            }
-            catch { process.Dispose(); throw; }
 
-            try
+            if (onLine is not null)
             {
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
+                var process = StartWithOutput(startInfo, onLine);
+                try
+                {
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+                }
+                finally
+                {
+                    _ = CompleteProcessAsync(process, scriptPath, onExit);
+                    scriptPath = null;
+                }
             }
-            finally
+            else if (Process.Start(startInfo) is { } process)
             {
-                _ = CompleteProcessAsync(process, scriptPath, onExit);
-                scriptPath = null;
+                if (scriptPath is not null)
+                {
+                    _ = CompleteProcessAsync(process, scriptPath, null);
+                    scriptPath = null;
+                }
+                else
+                {
+                    process.Dispose();
+                }
             }
             return true;
         }
@@ -242,6 +212,37 @@ internal static class CommandRunner
         finally
         {
             DeleteScript(scriptPath);
+        }
+    }
+
+    private static Process StartWithOutput(ProcessStartInfo startInfo, Action<string> onLine)
+    {
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+        startInfo.CreateNoWindow = true;
+        startInfo.StandardOutputEncoding = Encoding.UTF8;
+        startInfo.StandardErrorEncoding = Encoding.UTF8;
+
+        var process = new Process { StartInfo = startInfo };
+        process.OutputDataReceived += WriteLine;
+        process.ErrorDataReceived += WriteLine;
+        try
+        {
+            process.Start();
+            return process;
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
+
+        void WriteLine(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data is { } line)
+            {
+                onLine(line);
+            }
         }
     }
 

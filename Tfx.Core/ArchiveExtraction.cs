@@ -124,44 +124,7 @@ public static class ArchiveExtraction
             throw new IOException("ZIP output directory already exists.");
         }
 
-        // Validate the entire plan before creating anything. Files, directories,
-        // and implicit parents share the same case-insensitive Windows namespace.
-        var plan = new List<(ZipArchiveEntry Entry, string RelativePath, bool IsDirectory)>();
-        var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        long declaredBytes = 0;
-        foreach (var (entry, relativePath) in entries)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (plan.Count >= maxEntries || entry.Length > maxBytes - declaredBytes)
-            {
-                throw new InvalidDataException("ZIP extraction exceeds the entry or decompressed size limit.");
-            }
-            declaredBytes += entry.Length;
-            var relative = ValidateRelativePath(relativePath);
-            var target = Path.GetFullPath(Path.Combine(root, relative));
-            if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException("ZIP entry escapes its output directory.");
-            }
-            var isDirectory = entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\');
-            if (paths.TryGetValue(relative, out var wasDirectory) && (!wasDirectory || !isDirectory))
-            {
-                throw new InvalidDataException("ZIP entries have conflicting output paths.");
-            }
-            paths[relative] = isDirectory;
-            var parent = Path.GetDirectoryName(relative);
-            while (!string.IsNullOrEmpty(parent))
-            {
-                if (paths.TryGetValue(parent, out var parentIsDirectory) && !parentIsDirectory)
-                {
-                    throw new InvalidDataException("ZIP file conflicts with a directory.");
-                }
-                paths[parent] = true;
-                parent = Path.GetDirectoryName(parent);
-            }
-            plan.Add((entry, relative, isDirectory));
-        }
-
+        var plan = BuildPlan(entries, root, cancellationToken, maxEntries, maxBytes);
         cancellationToken.ThrowIfCancellationRequested();
         var parentDirectory = Path.GetDirectoryName(root) ?? throw new IOException("ZIP output needs a parent directory.");
         var staging = Path.Combine(parentDirectory, ".tfx-extract-" + Guid.NewGuid().ToString("N"));
@@ -211,6 +174,48 @@ public static class ArchiveExtraction
             try { Directory.Delete(staging, recursive: true); } catch { }
             throw;
         }
+    }
+
+    private static List<(ZipArchiveEntry Entry, string RelativePath, bool IsDirectory)> BuildPlan(
+        IEnumerable<(ZipArchiveEntry Entry, string RelativePath)> entries,
+        string root, CancellationToken cancellationToken, int maxEntries, long maxBytes)
+    {
+        // Files, directories, and implicit parents share the same Windows namespace.
+        var plan = new List<(ZipArchiveEntry Entry, string RelativePath, bool IsDirectory)>();
+        var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var rootPrefix = root + Path.DirectorySeparatorChar;
+        long declaredBytes = 0;
+        foreach (var (entry, relativePath) in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (plan.Count >= maxEntries || entry.Length > maxBytes - declaredBytes)
+            {
+                throw new InvalidDataException("ZIP extraction exceeds the entry or decompressed size limit.");
+            }
+            declaredBytes += entry.Length;
+            var relative = ValidateRelativePath(relativePath);
+            var target = Path.GetFullPath(Path.Combine(root, relative));
+            if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("ZIP entry escapes its output directory.");
+            }
+            var isDirectory = entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\');
+            if (paths.TryGetValue(relative, out var wasDirectory) && (!wasDirectory || !isDirectory))
+            {
+                throw new InvalidDataException("ZIP entries have conflicting output paths.");
+            }
+            paths[relative] = isDirectory;
+            for (var parent = Path.GetDirectoryName(relative); !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+            {
+                if (paths.TryGetValue(parent, out var parentIsDirectory) && !parentIsDirectory)
+                {
+                    throw new InvalidDataException("ZIP file conflicts with a directory.");
+                }
+                paths[parent] = true;
+            }
+            plan.Add((entry, relative, isDirectory));
+        }
+        return plan;
     }
 
     private static void RejectReparsePoints(string path, string root)
