@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Automatic Git status and branch refresh are disabled by default; each working-tree root must be listed in `[git].trustedRoots`.
+- ZIP extraction validates Windows paths, path conflicts, and the 100,000-entry / 10 GiB limits before writing. It stages files and publishes the destination only after extraction succeeds.
+- Markdown and HTML previews block navigation, frames, popups, downloads, permission requests, and unapproved web resources. HTTPS images load only after an explicit per-render action; local images through network paths or reparse points are skipped.
+- External PDF renderer discovery can be disabled. A candidate must have matching product metadata, and the renderer runs under a 256 MiB Job Object limit with an 8-second timeout. It still runs with the user's filesystem and network permissions.
+- The built-in terminal uses an in-memory local page, and selected paths are escaped for the configured shell before invocation. CI restores locked NuGet dependencies and treats audit warnings as errors; bundled terminal asset versions and hashes are recorded in the contributing guide.
+
 ## 0.10.4
 
 - **Quick preview is tied to the item it was opened for.** It no longer follows the selection: it closes (returning to the file list) when the selection moves to another item or becomes empty (Up / Down, Home / End, a search or reload), when the folder, the tab (click, new, close, next / previous) or the active pane changes, and on Tab, which previously could leave the panel open with focus on an unseen control in single-pane layout. Up / Down still move the selection. Moving focus to the terminal or the search box does not close it; running a search does. The "Nothing selected." message is gone: an empty selection now closes the panel.
