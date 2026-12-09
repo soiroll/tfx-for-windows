@@ -71,10 +71,18 @@ public class ArchivePathTests
     [Theory]
     [InlineData(@"C:\foo\bar.zip::docs/sub/", @"C:\foo\bar.zip::docs/")]
     [InlineData(@"C:\foo\bar.zip::docs/", @"C:\foo\bar.zip::")]
-    [InlineData(@"C:\foo\bar.zip::", @"C:\foo")]
     public void GetParent_WalksUp(string input, string expected)
     {
         Assert.Equal(expected, ArchivePath.GetParent(input));
+    }
+
+    [Fact]
+    public void GetParent_ArchiveRootReturnsContainingDirectory()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "archive-fixture");
+        var archive = ArchivePath.Combine(Path.Combine(directory, "sample.zip"), "");
+
+        Assert.Equal(directory, ArchivePath.GetParent(archive));
     }
 
     [Fact]

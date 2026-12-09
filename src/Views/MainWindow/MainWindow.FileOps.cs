@@ -117,25 +117,9 @@ public partial class MainWindow
         {
             return _archiveTempRoot!;
         }
-        // Before creating this session's folder, opportunistically sweep
-        // leftovers from previous tfx runs that crashed before they could
-        // delete their temp folders. Best-effort: anything currently held
-        // open by another tfx process is silently skipped.
-        try
-        {
-            var parent = Path.Combine(Path.GetTempPath(), "tfx");
-            if (Directory.Exists(parent))
-            {
-                foreach (var stale in Directory.EnumerateDirectories(parent, "archive-*"))
-                {
-                    try { Directory.Delete(stale, recursive: true); } catch { }
-                }
-            }
-        }
-        catch
-        {
-        }
-        var root = Path.Combine(Path.GetTempPath(), "tfx", "archive-" + Guid.NewGuid().ToString("N")[..8]);
+        // Each window owns its exports until it closes. Other windows may
+        // still hold clipboard or drag paths from their own temp folders.
+        var root = Path.Combine(Path.GetTempPath(), "tfx", "archive-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         _archiveTempRoot = root;
         return root;
@@ -1228,39 +1212,28 @@ public partial class MainWindow
 
         // Extraction runs on the thread pool (a large zip froze the UI thread).
         // One failed archive no longer stops the rest: its half-extracted
-        // destination folder is removed so no silent debris is left behind, and
+        // staging folder is removed so no silent debris is left behind, and
         // the failure is reported alongside the successes.
         var failed = await Task.Run(() =>
         {
             var failures = new List<string>();
             foreach (var (fullPath, name) in archives)
             {
-                var destination = FsHelpers.NextAvailablePath(Path.Combine(
-                    directory,
-                    Path.GetFileNameWithoutExtension(name)));
-
                 try
                 {
-                    Directory.CreateDirectory(destination);
-                    ZipFile.ExtractToDirectory(fullPath, destination);
-
-                    // Explorer-style MOTW propagation: files from a downloaded
-                    // archive inherit its Zone.Identifier so SmartScreen still
-                    // applies when they are run.
-                    if (FsHelpers.ReadZoneIdentifier(fullPath) is { } zone)
-                    {
-                        foreach (var extracted in Directory.EnumerateFiles(destination, "*", System.IO.SearchOption.AllDirectories))
-                        {
-                            FsHelpers.WriteZoneIdentifier(extracted, zone);
-                        }
-                    }
+                    var stem = Path.GetFileNameWithoutExtension(name);
+                    var destination = FsHelpers.NextAvailablePath(Path.Combine(
+                        directory, string.IsNullOrEmpty(stem) ? name + "-extracted" : stem));
+                    using var archive = ZipFile.OpenRead(fullPath);
+                    var zone = FsHelpers.ReadZoneIdentifier(fullPath);
+                    ArchiveExtraction.ExtractToNewDirectory(
+                        archive.Entries.Select(entry => (entry, entry.FullName)),
+                        destination, CancellationToken.None,
+                        path => { if (zone is not null) FsHelpers.WriteZoneIdentifier(path, zone); });
                 }
                 catch (Exception ex)
                 {
                     failures.Add($"{name} ({ex.Message})");
-                    // The destination was freshly created by us above, so a
-                    // partial extraction can be discarded wholesale.
-                    try { Directory.Delete(destination, recursive: true); } catch { }
                 }
             }
             return failures;
