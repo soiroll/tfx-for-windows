@@ -208,6 +208,7 @@ internal static class Loc
         ["Newline: {0}"] = "改行コード: {0}",
         ["No PDF renderer or thumbnail provider is available."] = "PDF レンダラーまたはサムネイルプロバイダーがありません。",
         ["PDF renderer timed out."] = "PDF レンダラーがタイムアウトしました。",
+        ["PDF renderer resource limits could not be applied."] = "PDF レンダラーにリソース制限を適用できませんでした。",
         ["PDF renderer exited with code {0}."] = "PDF レンダラーが終了コード {0} で終了しました。",
         ["Double-click or press Ctrl+L to edit path"] = "ダブルクリックまたは Ctrl+L でパスを編集",
         ["None"] = "なし",

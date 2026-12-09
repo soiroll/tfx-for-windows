@@ -52,12 +52,10 @@ public sealed class AppSettings
     public double TerminalPaneFontSize { get; set; } = 14;
 
     // ─── PDF preview safety ──────────────────────────────────────────
-    // See docs / CHANGELOG for the threat model. Defaults are chosen so a
-    // freshly installed tfx never opts into the higher-risk paths
-    // (in-process shell thumbnailer / unbounded files) without explicit
-    // consent.
+    // See the README for the default renderer order and resource limits.
     public bool EnablePdfPreview { get; set; } = true;
     public string PdfRendererPath { get; set; } = "";
+    public bool AutoDetectPdfRenderer { get; set; } = true;
     // Default true: the in-proc Windows shell PDF thumbnailer is the same code
     // path Explorer runs every time the user browses a folder containing PDFs.
     // Disabling it inside tfx while leaving it active in Explorer offers no real

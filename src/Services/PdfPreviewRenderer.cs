@@ -14,7 +14,8 @@ namespace Tfx;
 internal sealed record PdfPreviewOptions(
     string UserRendererPath,
     bool AllowShellThumbnailGenerate,
-    long MaxRendererMemoryBytes = 256L * 1024 * 1024);
+    long MaxRendererMemoryBytes = 256L * 1024 * 1024,
+    bool AutoDetectRenderer = true);
 
 internal static class PdfPreviewRenderer
 {
@@ -76,7 +77,7 @@ internal static class PdfPreviewRenderer
         // isolated from tfx. We try this BEFORE the in-process Windows
         // renderer so users who deliberately install pdftoppm get its
         // output, which is often more faithful for complex PDFs.
-        var pdftoppm = FindPdftoppm(options.UserRendererPath);
+        var pdftoppm = FindPdftoppm(options.UserRendererPath, options.AutoDetectRenderer);
         if (pdftoppm is not null)
         {
             var rendered = TryRenderWithPdftoppm(pdftoppm, path, size, options, cancellationToken, out var pdftoppmError);
@@ -113,9 +114,8 @@ internal static class PdfPreviewRenderer
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        // 4. Last resort: ask the shell to generate a thumbnail. This
-        // can load arbitrary registered PDF thumbnailers (Adobe / Foxit /
-        // Edge / ...) inside the tfx process and is therefore opt-in.
+        // This fallback may load a registered PDF thumbnailer in-process.
+        // AppSettings.AllowShellPdfThumbnail controls whether it can run.
         if (options.AllowShellThumbnailGenerate)
         {
             var generated = ShellThumbnail.TryGetThumbnail(path, size, cacheOnly: false, out var shellError);
@@ -345,10 +345,9 @@ internal static class PdfPreviewRenderer
         JobObject? job = null;
         try
         {
-            // Contain pdftoppm in a Job Object: memory cap, no child
-            // processes that survive tfx, no escape via spawn-and-exit.
-            try { job = new JobObject(options.MaxRendererMemoryBytes); }
-            catch { /* Job-object setup is best-effort — preview still runs without it */ }
+            // Resource and lifetime limits, not filesystem/network isolation.
+            // If limits cannot be established, use the built-in fallback.
+            job = new JobObject(options.MaxRendererMemoryBytes);
 
             using var process = new Process();
             process.StartInfo.FileName = executable;
@@ -375,7 +374,12 @@ internal static class PdfPreviewRenderer
 
             // Brief race between Start() and Assign(): we accept the
             // microsecond-scale window — see JobObject summary for rationale.
-            job?.Assign(process);
+            if (!job.Assign(process))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                error = Loc.T("PDF renderer resource limits could not be applied.");
+                return null;
+            }
 
             // Replace the 100ms-step polling loop with an async wait that
             // returns the instant the process exits (no up-to-100ms tail
@@ -462,9 +466,9 @@ internal static class PdfPreviewRenderer
     /// metadata strings would be rejected.
     /// </para>
     /// </summary>
-    private static string? FindPdftoppm(string userConfiguredPath)
+    private static string? FindPdftoppm(string userConfiguredPath, bool autoDetect)
     {
-        var key = userConfiguredPath ?? string.Empty;
+        var key = $"{autoDetect}:{userConfiguredPath}";
         lock (FindPdftoppmCacheLock)
         {
             if (_cachedFindPdftoppmKey == key)
@@ -472,7 +476,7 @@ internal static class PdfPreviewRenderer
                 return _cachedFindPdftoppmValue;
             }
         }
-        var result = FindPdftoppmUncached(userConfiguredPath);
+        var result = FindPdftoppmUncached(userConfiguredPath, autoDetect);
         lock (FindPdftoppmCacheLock)
         {
             _cachedFindPdftoppmKey = key;
@@ -481,15 +485,20 @@ internal static class PdfPreviewRenderer
         return result;
     }
 
-    private static string? FindPdftoppmUncached(string? userConfiguredPath)
+    private static string? FindPdftoppmUncached(string? userConfiguredPath, bool autoDetect)
     {
         if (!string.IsNullOrWhiteSpace(userConfiguredPath))
         {
             var expanded = Environment.ExpandEnvironmentVariables(userConfiguredPath);
-            if (File.Exists(expanded) && LooksLikePoppler(expanded))
+            if (Path.IsPathFullyQualified(expanded) && File.Exists(expanded) && LooksLikePoppler(expanded))
             {
                 return expanded;
             }
+        }
+
+        if (!autoDetect)
+        {
+            return null;
         }
 
         var pathHit = FindOnPath("pdftoppm.exe");
@@ -521,7 +530,7 @@ internal static class PdfPreviewRenderer
             try
             {
                 var candidate = Path.Combine(dir.Trim(), executable);
-                if (File.Exists(candidate))
+                if (Path.IsPathFullyQualified(candidate) && File.Exists(candidate))
                 {
                     return candidate;
                 }

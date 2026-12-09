@@ -6,6 +6,7 @@ using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Markdig;
+using Microsoft.Web.WebView2.Core;
 using Path = System.IO.Path;
 
 namespace Tfx;
@@ -59,6 +60,7 @@ public partial class MainWindow
         PdfMaxBytes: _settings.PdfPreviewMaxBytes,
         Pdf: new PdfPreviewOptions(
             UserRendererPath: _settings.PdfRendererPath,
+            AutoDetectRenderer: _settings.AutoDetectPdfRenderer,
             AllowShellThumbnailGenerate: _settings.AllowShellPdfThumbnail));
 
     private async void UpdatePreview(IReadOnlyList<FileItem> selection)
@@ -454,6 +456,33 @@ public partial class MainWindow
                 cw2.Settings.AreDevToolsEnabled = false;
                 cw2.Settings.AreHostObjectsAllowed = false;
                 cw2.Settings.IsBuiltInErrorPageEnabled = false;
+                cw2.Settings.IsGeneralAutofillEnabled = false;
+                cw2.Settings.IsPasswordAutosaveEnabled = false;
+                // NavigateToString uses about:blank. Documents must never turn
+                // the preview into a browser, including via meta refresh.
+                cw2.NavigationStarting += (_, e) =>
+                    e.Cancel = !string.Equals(e.Uri, "about:blank", StringComparison.OrdinalIgnoreCase);
+                cw2.FrameNavigationStarting += (_, e) => e.Cancel = true;
+                cw2.NewWindowRequested += (_, e) => e.Handled = true;
+                cw2.DownloadStarting += (_, e) => e.Cancel = true;
+                cw2.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
+                cw2.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+                cw2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                    CoreWebView2WebResourceRequestSourceKinds.All);
+                cw2.WebResourceRequested += (_, e) =>
+                {
+                    if (_allowExternalImagesOnce && e.ResourceContext == CoreWebView2WebResourceContext.Image
+                        && Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri)
+                        && uri.Scheme == Uri.UriSchemeHttps)
+                    {
+                        return;
+                    }
+                    if (!e.Request.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(e.Request.Uri, "about:blank", StringComparison.OrdinalIgnoreCase))
+                    {
+                        e.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", "");
+                    }
+                };
             }
             return HtmlPreview.CoreWebView2 != null;
         }
@@ -526,9 +555,9 @@ img { max-width:100%; }
     private static readonly Regex ImgSrcRegex =
         new("""(<img\b[^>]*?\bsrc\s*=\s*)("([^"]*)"|'([^']*)')""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    // Cap avoids stalling the preview / ballooning memory on an oversized local
-    // file; only recognised image extensions are read at all.
-    private const long LocalImageMaxBytes = 10 * 1024 * 1024;
+    // Leave room for the document wrapper in NavigateToString's 2 MB limit.
+    private const int MaxPreviewHtmlChars = 1_000_000;
+    private const int PreviewWrapperAllowance = 32 * 1024;
 
     private static readonly HashSet<string> LocalImageExtensions =
         new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".ico", ".svg" };
@@ -540,23 +569,27 @@ img { max-width:100%; }
     /// never gets file:// access; we read the bytes ourselves in trusted code
     /// and hand the page an already-embedded data: URI.
     /// </summary>
-    private static string EmbedLocalImages(string html, string baseDir) =>
-        ImgSrcRegex.Replace(html, match =>
+    private static string EmbedLocalImages(string html, string baseDir)
+    {
+        var remaining = MaxPreviewHtmlChars - PreviewWrapperAllowance - html.Length;
+        return ImgSrcRegex.Replace(html, match =>
         {
             var prefix = match.Groups[1].Value;
             var src = match.Groups[3].Success ? match.Groups[3].Value : match.Groups[4].Value;
-            var dataUri = TryLoadLocalImageAsDataUri(src, baseDir);
+            var dataUri = TryLoadLocalImageAsDataUri(src, baseDir, remaining);
             if (dataUri is null)
             {
                 return match.Value;
             }
+            remaining -= Math.Max(0, dataUri.Length - src.Length);
             var quote = match.Groups[3].Success ? '"' : '\'';
             return $"{prefix}{quote}{dataUri}{quote}";
         });
+    }
 
-    private static string? TryLoadLocalImageAsDataUri(string src, string baseDir)
+    private static string? TryLoadLocalImageAsDataUri(string src, string baseDir, int remainingChars)
     {
-        if (string.IsNullOrWhiteSpace(src) ||
+        if (remainingChars <= 64 || string.IsNullOrWhiteSpace(src) ||
             src.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             src.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             src.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
@@ -585,14 +618,13 @@ img { max-width:100%; }
                 return null;
             }
 
-            var extension = Path.GetExtension(fullPath).ToLowerInvariant();
-            if (!LocalImageExtensions.Contains(extension) || !File.Exists(fullPath))
+            fullPath = Path.GetFullPath(fullPath);
+            if (!IsLocalPreviewImagePath(fullPath))
             {
                 return null;
             }
-
-            var info = new FileInfo(fullPath);
-            if (info.Length > LocalImageMaxBytes)
+            var extension = Path.GetExtension(fullPath).ToLowerInvariant();
+            if (!LocalImageExtensions.Contains(extension) || !File.Exists(fullPath))
             {
                 return null;
             }
@@ -608,13 +640,48 @@ img { max-width:100%; }
                 ".svg" => "image/svg+xml",
                 _ => "application/octet-stream",
             };
-            var bytes = File.ReadAllBytes(fullPath);
+            using var stream = File.OpenRead(fullPath);
+            var length = stream.Length;
+            if (length > (remainingChars - 64) / 4 * 3)
+            {
+                return null;
+            }
+            var bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
             return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
         }
         catch
         {
             return null;
         }
+    }
+
+    private static bool IsLocalPreviewImagePath(string path)
+    {
+        // Reject UNC, device names, alternate streams and mapped network
+        // drives before probing the file. Reparse components can redirect an
+        // otherwise local path to a remote share, so skip those images too.
+        if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':'
+            || path[2] != '\\' || path.AsSpan(2).Contains(':'))
+        {
+            return false;
+        }
+        var root = path[..3];
+        var driveType = new DriveInfo(root).DriveType;
+        if (driveType is not (DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram))
+        {
+            return false;
+        }
+        var current = root;
+        foreach (var component in path[3..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, component);
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private string ColorSchemeForCss()
