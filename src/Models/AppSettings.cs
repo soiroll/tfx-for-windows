@@ -55,7 +55,7 @@ public sealed class AppSettings
     // See the README for the default renderer order and resource limits.
     public bool EnablePdfPreview { get; set; } = true;
     public string PdfRendererPath { get; set; } = "";
-    public bool AutoDetectPdfRenderer { get; set; } = true;
+    public bool AutoDetectPdfRenderer { get; set; }
     // Default true: the in-proc Windows shell PDF thumbnailer is the same code
     // path Explorer runs every time the user browses a folder containing PDFs.
     // Disabling it inside tfx while leaving it active in Explorer offers no real

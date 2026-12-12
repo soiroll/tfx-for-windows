@@ -215,7 +215,7 @@ ZIP は単一のトップレベルフォルダーに `Tfx.exe`・`LICENSE`・`NO
 
 - Delete 系操作は既定で Recycle Bin へ移動します。完全削除は `Shift + Delete` です。
 - Markdown / HTML プレビューは WebView2 を使い、JavaScript、画面遷移、別ウィンドウ、ダウンロードを無効にします。「画像を読み込む」を押したときだけ、現在のプレビューに HTTPS 画像と、共有フォルダーやリンクを経由しないローカル画像を読み込みます。文書全体の表示サイズに収まる画像を表示します。
-- PDF preview は disk cache、shell cache、外部 `pdftoppm`、`Windows.Data.Pdf`、shell thumbnail provider の順に試します。`%APPDATA%\tfx\settings.json` の `"AutoDetectPdfRenderer": false` で外部レンダラーの自動検出を無効にできます。外部レンダラーを使わない場合は `PdfRendererPath` も空にします。外部レンダラーは Job Object でメモリを256 MiB、実行時間を8秒に制限しますが、ユーザーと同じファイル・ネットワーク権限で動作します。
+- PDF preview は disk cache、shell cache、外部 `pdftoppm`、`Windows.Data.Pdf`、shell thumbnail provider の順に試します。`%APPDATA%\tfx\settings.json` の `"AutoDetectPdfRenderer": false` が既定値です。自動検出を有効にする場合は `true` に設定します。信頼済みの実行ファイルを指定する場合は `PdfRendererPath` に絶対パスを設定します。既存の明示設定は引き続き適用されます。外部レンダラーは Job Object でメモリを256 MiB、実行時間を8秒に制限しますが、ユーザーと同じファイル・ネットワーク権限で動作します。
 - Git 連携には `PATH` 上の `git.exe` と、`config.toml` の [`[git] trustedRoots`](docs/configuration.ja.md#git) 設定が必要です。信頼済みの作業ツリーでだけ自動更新されます。
 - ZIP 内の項目を開く・コピーする・ドラッグする操作では、一度の一時展開に最大10万項目、展開後10 GiBの上限があります。一括展開では出力名の衝突や不正な名前を検査し、一時ディレクトリで処理してから出力先に移動します。
 - **「ターミナルのフォルダーへ同期」の cwd 取得:** tfx は**プロンプトに文字を出さずに**カレントディレクトリを取得します。内蔵の **PowerShell** には、起動時に**非表示の `OSC 9;9` cwd レポーターを自動注入**します（`-EncodedCommand` で渡し、プロファイル読み込み後に実行して oh-my-posh / Starship / 独自プロンプトを内側で呼び、FileSystem の場所のときだけ送出）。そのシーケンスは tfx が画面から除去するので何も表示されません。加えて、各種シェル統合（Windows Terminal、oh-my-posh、Starship 等）が出す `OSC 7` / `OSC 9;9` も利用します。wtmux 使用時は wtmux に問い合わせます（下記）。これらが無い場合（`cmd` や cwd を出さないカスタムシェル等）のみ、可視の `[tfx:cwd]…[tfx:end]` コマンドにフォールバックします。移動は返ったパスが実在ディレクトリのときのみ行います。

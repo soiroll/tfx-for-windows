@@ -15,7 +15,7 @@ internal sealed record PdfPreviewOptions(
     string UserRendererPath,
     bool AllowShellThumbnailGenerate,
     long MaxRendererMemoryBytes = 256L * 1024 * 1024,
-    bool AutoDetectRenderer = true);
+    bool AutoDetectRenderer = false);
 
 internal static class PdfPreviewRenderer
 {
@@ -338,13 +338,13 @@ internal static class PdfPreviewRenderer
     {
         error = null;
         var tempDirectory = Path.Combine(Path.GetTempPath(), "tfx-pdf-preview-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDirectory);
         var outputBase = Path.Combine(tempDirectory, "page");
         var outputPng = outputBase + ".png";
 
         JobObject? job = null;
         try
         {
+            Directory.CreateDirectory(tempDirectory);
             // Resource and lifetime limits, not filesystem/network isolation.
             // If limits cannot be established, use the built-in fallback.
             job = new JobObject(options.MaxRendererMemoryBytes);
@@ -381,30 +381,27 @@ internal static class PdfPreviewRenderer
                 return null;
             }
 
-            // Replace the 100ms-step polling loop with an async wait that
-            // returns the instant the process exits (no up-to-100ms tail
-            // latency) while still honoring cancellation and a hard timeout.
+            // Drain both pipes while the renderer runs so verbose output cannot
+            // block it. Include EOF in the same deadline as process exit.
+            var stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, cancellationToken);
+            var stderrTask = ReadRendererDiagnosticsAsync(process.StandardError, cancellationToken);
             var waitTask = process.WaitForExitAsync(cancellationToken);
             try
             {
-                if (!waitTask.Wait(TimeSpan.FromSeconds(8)))
-                {
-                    try { process.Kill(entireProcessTree: true); } catch { }
-                    error = Loc.T("PDF renderer timed out.");
-                    return null;
-                }
+                Task.WhenAll(stdoutTask, stderrTask, waitTask)
+                    .WaitAsync(TimeSpan.FromSeconds(8), cancellationToken).GetAwaiter().GetResult();
             }
-            catch (AggregateException ae) when (ae.InnerException is OperationCanceledException)
+            catch (TimeoutException)
             {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                cancellationToken.ThrowIfCancellationRequested();
+                error = Loc.T("PDF renderer timed out.");
+                return null;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
 
             if (process.ExitCode != 0 || !File.Exists(outputPng))
             {
-                var stderr = process.StandardError.ReadToEnd().Trim();
+                var stderr = stderrTask.GetAwaiter().GetResult();
                 error = string.IsNullOrEmpty(stderr) ? Loc.F("PDF renderer exited with code {0}.", process.ExitCode) : stderr;
                 return null;
             }
@@ -417,6 +414,10 @@ internal static class PdfPreviewRenderer
             bitmap.Freeze();
             return bitmap;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             error = ex.Message;
@@ -424,8 +425,7 @@ internal static class PdfPreviewRenderer
         }
         finally
         {
-            // Disposing the job kills anything still running in it (defense
-            // in depth — the Kill call above already targets the same tree).
+            // End the process tree before removing its output directory.
             job?.Dispose();
             try
             {
@@ -440,6 +440,19 @@ internal static class PdfPreviewRenderer
         }
     }
 
+    private static async Task<string> ReadRendererDiagnosticsAsync(StreamReader reader, CancellationToken cancellationToken)
+    {
+        const int maxDiagnosticChars = 4096;
+        var buffer = new char[maxDiagnosticChars];
+        var diagnostic = new StringBuilder();
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            diagnostic.Append(buffer, 0, Math.Min(read, maxDiagnosticChars - diagnostic.Length));
+        }
+        return diagnostic.ToString().Trim();
+    }
+
     // Memoised result of FindPdftoppm so we don't walk %PATH% and run
     // FileVersionInfo on up to 9 candidates on every single PDF render.
     // Keyed by user-configured path so a settings change re-evaluates;
@@ -449,7 +462,7 @@ internal static class PdfPreviewRenderer
     private static string? _cachedFindPdftoppmValue;
 
     /// <summary>
-    /// Returns the first trustworthy <c>pdftoppm.exe</c>:
+    /// Returns the first eligible <c>pdftoppm.exe</c>:
     /// <list type="number">
     ///   <item>the user-configured absolute path
     ///         (<see cref="PdfPreviewOptions.UserRendererPath"/>), if set;</item>
@@ -461,9 +474,8 @@ internal static class PdfPreviewRenderer
     ///         to the same vendor check.</item>
     /// </list>
     /// <para>
-    /// PATH lookup is gated by the vendor check, so a plain
-    /// <c>pdftoppm.exe</c> dropped in a writable PATH entry without the right
-    /// metadata strings would be rejected.
+    /// Automatic lookup requires opt-in. Product metadata identifies likely
+    /// Poppler executables but does not authenticate the publisher.
     /// </para>
     /// </summary>
     private static string? FindPdftoppm(string userConfiguredPath, bool autoDetect)

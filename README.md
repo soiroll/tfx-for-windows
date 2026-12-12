@@ -287,7 +287,8 @@ Supported sections are `[font]`, `[colors]`, `[opacity]`, `[shortcuts]`, `[start
 | `TerminalArguments` | Argument template for the configured terminal command. Supports the `{path}` placeholder (replaced with the active pane's folder) and environment-variable expansion such as `%ProgramFiles%`. If omitted, tfx supplies cwd arguments for `wt.exe`, WezTerm, PowerShell, and pwsh. |
 | `EnablePdfPreview` | Master toggle for the PDF preview pipeline. `false` skips all PDF rendering and shows only file metadata. Default `true`. |
 | `PdfPreviewMaxBytes` | Skip rendering for PDFs larger than this. Default `524288000` (500 MB). Set to `0` for no limit. |
-| `PdfRendererPath` | Absolute path to a user-pinned `pdftoppm.exe`. When set, takes priority over auto-detected installations. Empty (default) falls back to the auto-detection / built-in renderers described under [PDF preview](#pdf-preview). |
+| `PdfRendererPath` | Absolute path to a user-pinned `pdftoppm.exe`. When set, takes priority over auto-detected installations. Empty by default. |
+| `AutoDetectPdfRenderer` | Search PATH and common locations for `pdftoppm.exe`. Default `false`. |
 | `AllowShellPdfThumbnail` | Allow the Windows shell PDF thumbnail provider (Adobe / Foxit / Edge etc.) to run in-process as a last-resort renderer. Default `true`; set `false` for a stricter security posture. |
 | `PinnedFolders` | Pinned entries in display order |
 | `VisibleFileColumns` | Which columns are visible (`Name` / `Git` / `DateModified` / `Type` / `Size` / `DateCreated` / `Owner` / `Attribute`) |
@@ -433,7 +434,7 @@ tfx renders the first page of a PDF in the preview pane. Multiple renderer stage
 
 ### External `pdftoppm` auto-detection
 
-When `PdfRendererPath` is empty, tfx searches the following locations (in order) and uses the first executable whose `FileVersionInfo` metadata identifies it as Poppler / Xpdf / pdftoppm:
+When `AutoDetectPdfRenderer` is enabled and no configured renderer is eligible, tfx searches the following locations (in order) and uses the first executable whose `FileVersionInfo` metadata identifies it as Poppler / Xpdf / pdftoppm:
 
 1. `%PATH%`
 2. `%ProgramFiles%\Calibre2\app\bin\pdftoppm.exe`
@@ -445,7 +446,7 @@ When `PdfRendererPath` is empty, tfx searches the following locations (in order)
 8. `%UserProfile%\miniforge3\Library\bin\pdftoppm.exe`
 9. `%UserProfile%\anaconda3\Library\bin\pdftoppm.exe`
 
-Set `PdfRendererPath` in `settings.json` to an absolute path (with `\\` escapes) to use a specific renderer. Set `AutoDetectPdfRenderer` to `false` to disable discovery via PATH and common locations. To skip the external stage entirely, also clear `PdfRendererPath`. The metadata check identifies candidate executables by their declared product details. A [Job Object](https://learn.microsoft.com/windows/win32/procthread/job-objects) limits the renderer's memory to 256 MB and manages child process lifetime. The renderer uses an 8-second timeout and runs with the user's filesystem and network permissions.
+Set `PdfRendererPath` in `settings.json` to an absolute path (with `\\` escapes) to use a specific renderer. Set `AutoDetectPdfRenderer` to `true` to opt in to discovery via PATH and common locations. Existing explicit settings continue to apply. The metadata check uses product details declared by the executable. A [Job Object](https://learn.microsoft.com/windows/win32/procthread/job-objects) limits the renderer's memory to 256 MB and manages child process lifetime. The renderer uses an 8-second timeout and runs with the user's filesystem and network permissions.
 
 ### Built-in `Windows.Data.Pdf`
 
