@@ -13,37 +13,50 @@ public static class CsvParser
 {
     public static IReadOnlyList<IReadOnlyList<string>> Parse(string text, char delimiter = ',')
     {
+        var result = ParsePreview(text, delimiter, int.MaxValue, int.MaxValue);
+        if (result.Header.Length > 0) result.Rows.Insert(0, result.Header);
+        return result.Rows;
+    }
+
+    public static (string[] Header, List<string[]> Rows, int TotalRows, int TotalColumns) ParsePreview(
+        string text, char delimiter, int maxRows, int maxColumns, CancellationToken token = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxRows);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxColumns);
+        token.ThrowIfCancellationRequested();
         using var _ = PerformanceTrace.Begin($"CsvParser.Parse(len={text.Length})");
         if (delimiter is not ('\r' or '\n') && !text.Contains('"'))
         {
-            return ParsePlain(text, delimiter);
-        }
-        var rows = new List<List<string>>();
-        if (string.IsNullOrEmpty(text))
-        {
-            return rows;
+            return ParsePlain(text, delimiter, maxRows, maxColumns, token);
         }
 
-        var row = new List<string>();
+        var rows = new List<string[]>();
+        var header = new List<string>();
+        var totalColumns = 0;
+        var totalRows = 0;
+        var readingHeader = true;
+        string[]? row = null;
+        var column = 0;
         System.Text.StringBuilder? field = null;
         var start = 0;
         var inQuotes = false;
+        var hasContent = false;
         for (var i = 0; i < text.Length; i++)
         {
+            if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
             var c = text[i];
             if (c == '"')
             {
-                field ??= new System.Text.StringBuilder();
-                field.Append(text, start, i - start);
-                if (inQuotes && i + 1 < text.Length && text[i + 1] == '"')
+                var escaped = inQuotes && i + 1 < text.Length && text[i + 1] == '"';
+                hasContent |= i > start || escaped;
+                if (KeepCell())
                 {
-                    field.Append('"');
-                    i++;
+                    field ??= new System.Text.StringBuilder();
+                    field.Append(text, start, i - start);
+                    if (escaped) field.Append('"');
                 }
-                else
-                {
-                    inQuotes = !inQuotes;
-                }
+                if (escaped) i++;
+                else inQuotes = !inQuotes;
                 start = i + 1;
                 continue;
             }
@@ -54,61 +67,96 @@ public static class CsvParser
             {
                 FinishRow();
                 if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
-                row = new List<string>(rows[0].Count);
             }
             start = i + 1;
         }
 
-        if (start < text.Length || field is { Length: > 0 } || row.Count > 0 || inQuotes)
+        if (start < text.Length || hasContent || column > 0 || inQuotes)
         {
             AddField(text.Length);
             FinishRow();
         }
-        return rows;
+        return (header.ToArray(), rows, totalRows, totalColumns);
+
+        // Beyond the display limits only track record boundaries, including
+        // embedded newlines and escaped quotes, for the exact status message.
+        bool KeepCell() => readingHeader ? column < maxColumns : totalRows < maxRows && column < header.Count;
 
         void AddField(int end)
         {
-            // Plain cells need only the final substring. Ignore cells past the header width.
-            if (rows.Count == 0 || row.Count < rows[0].Count)
+            if (KeepCell())
             {
-                row.Add(field is { Length: > 0 }
+                var value = field is { Length: > 0 }
                     ? field.Append(text, start, end - start).ToString()
-                    : text[start..end]);
+                    : text[start..end];
+                if (readingHeader) header.Add(value);
+                else (row ??= new string[header.Count])[column] = value;
             }
+            column++;
             field?.Clear();
+            hasContent = false;
         }
 
         void FinishRow()
         {
-            if (rows.Count > 0)
+            if (readingHeader)
             {
-                while (row.Count < rows[0].Count) row.Add("");
+                totalColumns = column;
+                readingHeader = false;
             }
-            rows.Add(row);
+            else
+            {
+                if (row is not null)
+                {
+                    if (column < row.Length) row.AsSpan(column).Fill("");
+                    rows.Add(row);
+                    row = null;
+                }
+                totalRows++;
+            }
+            column = 0;
         }
     }
 
-    private static List<string[]> ParsePlain(ReadOnlySpan<char> text, char delimiter)
+    private static (string[], List<string[]>, int, int) ParsePlain(ReadOnlySpan<char> text, char delimiter,
+        int maxRows, int maxColumns, CancellationToken token)
     {
         var rows = new List<string[]>();
+        var header = Array.Empty<string>();
+        var totalColumns = 0;
+        var totalRows = 0;
         while (!text.IsEmpty)
         {
+            token.ThrowIfCancellationRequested();
             var end = text.IndexOfAny('\r', '\n');
             var line = end < 0 ? text : text[..end];
-            var width = rows.Count == 0 ? line.Count(delimiter) + 1 : rows[0].Length;
-            var row = new string[width];
-            var column = 0;
-            foreach (var range in line.Split(delimiter))
+            if (totalColumns == 0)
             {
-                row[column++] = line[range].ToString();
-                if (column == width) break;
+                totalColumns = line.Count(delimiter) + 1;
+                header = SplitRow(line, delimiter, Math.Min(maxColumns, totalColumns));
             }
-            row.AsSpan(column).Fill("");
-            rows.Add(row);
+            else
+            {
+                if (totalRows < maxRows) rows.Add(SplitRow(line, delimiter, header.Length));
+                totalRows++;
+            }
             if (end < 0) break;
             text = text[(end + (text[end..].StartsWith("\r\n") ? 2 : 1))..];
         }
-        return rows;
+        return (header, rows, totalRows, totalColumns);
+    }
+
+    private static string[] SplitRow(ReadOnlySpan<char> line, char delimiter, int width)
+    {
+        var row = new string[width];
+        var column = 0;
+        foreach (var range in line.Split(delimiter))
+        {
+            row[column++] = line[range].ToString();
+            if (column == width) break;
+        }
+        row.AsSpan(column).Fill("");
+        return row;
     }
 
     public static char DetectDelimiter(string extension) =>

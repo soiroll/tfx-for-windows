@@ -4,6 +4,25 @@ namespace Tfx.Tests;
 
 public class CsvParserTests
 {
+    [Theory]
+    [InlineData("a,b,c\n1,2,3\n4,5,6\n7,8,9")]
+    [InlineData("a,b,\"c,c\"\n1,2,\"3\n3\"\n4,5,6\n\"7\n7\",8,9")]
+    public void ParsePreview_OnlyKeepsVisibleCellsButCountsAllRecords(string text)
+    {
+        var preview = CsvParser.ParsePreview(text, ',', 1, 2);
+        Assert.Equal(3, preview.TotalRows);
+        Assert.Equal(3, preview.TotalColumns);
+        Assert.Equal(new[] { "a", "b" }, preview.Header);
+        Assert.Equal(new[] { "1", "2" }, Assert.Single(preview.Rows));
+    }
+
+    [Fact]
+    public void ParsePreview_CancelledBeforeParsing()
+    {
+        Assert.Throws<OperationCanceledException>(() =>
+            CsvParser.ParsePreview("a,b", ',', 1, 1, new CancellationToken(true)));
+    }
+
     [Fact]
     public void Parse_PlainRows_MixedTerminatorsKeepBlankRowsAndTrailingCells()
     {

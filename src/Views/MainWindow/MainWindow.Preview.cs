@@ -343,26 +343,8 @@ public partial class MainWindow
         try
         {
             var delimiter = CsvParser.DetectDelimiter(extension);
-            var (header, dataRows, totalDataRows) = await Task.Run(() =>
-            {
-                var rows = CsvParser.Parse(text, delimiter);
-                if (rows.Count == 0)
-                {
-                    return (Header: (IReadOnlyList<string>)Array.Empty<string>(),
-                            Rows: (IReadOnlyList<string[]>)Array.Empty<string[]>(),
-                            Total: 0);
-                }
-                var headerRow = rows[0];
-                var take = Math.Min(rows.Count - 1, CsvPreviewRowCap);
-                var sampled = new string[take][];
-                for (var i = 0; i < take; i++)
-                {
-                    sampled[i] = rows[i + 1].ToArray();
-                }
-                return (Header: (IReadOnlyList<string>)headerRow,
-                        Rows: (IReadOnlyList<string[]>)sampled,
-                        Total: rows.Count - 1);
-            }, token);
+            var (header, dataRows, totalDataRows, totalColumns) = await Task.Run(() =>
+                CsvParser.ParsePreview(text, delimiter, CsvPreviewRowCap, CsvPreviewColumnCap, token), token);
 
             if (token.IsCancellationRequested)
             {
@@ -370,7 +352,7 @@ public partial class MainWindow
             }
 
             CsvPreview.Columns.Clear();
-            if (header.Count == 0)
+            if (header.Length == 0)
             {
                 CsvPreview.ItemsSource = null;
                 PreviewScroll.Visibility = Visibility.Collapsed;
@@ -378,7 +360,7 @@ public partial class MainWindow
                 return;
             }
 
-            var columnCount = Math.Min(header.Count, CsvPreviewColumnCap);
+            var columnCount = header.Length;
             for (var i = 0; i < columnCount; i++)
             {
                 CsvPreview.Columns.Add(new DataGridTextColumn
@@ -392,16 +374,16 @@ public partial class MainWindow
             PreviewScroll.Visibility = Visibility.Collapsed;
             CsvPreview.Visibility = Visibility.Visible;
 
-            if (totalDataRows > dataRows.Count || header.Count > columnCount)
+            if (totalDataRows > dataRows.Count || totalColumns > columnCount)
             {
                 var msg = totalDataRows > dataRows.Count
                     ? Loc.F("Showing {0} of {1} rows", dataRows.Count, totalDataRows)
                     : "";
-                if (header.Count > columnCount)
+                if (totalColumns > columnCount)
                 {
                     msg = string.IsNullOrEmpty(msg)
-                        ? Loc.F("Showing {0} of {1} columns", columnCount, header.Count)
-                        : msg + " / " + Loc.F("Showing {0} of {1} columns", columnCount, header.Count);
+                        ? Loc.F("Showing {0} of {1} columns", columnCount, totalColumns)
+                        : msg + " / " + Loc.F("Showing {0} of {1} columns", columnCount, totalColumns);
                 }
                 InfoPreview.Text += $"\n{msg}";
             }
