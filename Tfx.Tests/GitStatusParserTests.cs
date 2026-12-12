@@ -5,6 +5,17 @@ namespace Tfx.Tests;
 public class GitStatusParserTests
 {
     [Fact]
+    public void Parse_CrlfAndMixedCaseAncestors_UpgradesUntrackedBadge()
+    {
+        var status = GitStatusParser.Parse("repo", "# branch.head main\r\n? src/lib/a\r\n1 .M N... 100644 100644 100644 abc def SRC/Lib/b c\r");
+        Assert.Equal("main", status.Branch);
+        Assert.Equal(GitFileStatus.Modified, status.Files["src/lib/b c"]);
+        Assert.Equal(2, status.DirectoryBadges.Count);
+        Assert.Equal("M", status.DirectoryBadges["src/lib"]);
+        Assert.Equal("M", status.DirectoryBadges["src"]);
+    }
+
+    [Fact]
     public void Parse_Empty_ReturnsEmpty()
     {
         var r = GitStatusParser.Parse("C:\\repo", "");

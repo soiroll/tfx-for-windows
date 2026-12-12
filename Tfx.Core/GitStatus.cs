@@ -38,6 +38,7 @@ public sealed record GitWorkingCopyStatus(
     private Dictionary<string, string> BuildDirectoryBadges()
     {
         var badges = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var lookup = badges.GetAlternateLookup<ReadOnlySpan<char>>();
         foreach (var pair in Files)
         {
             if (pair.Value == GitFileStatus.Ignored)
@@ -48,15 +49,15 @@ public sealed record GitWorkingCopyStatus(
             var slash = pair.Key.LastIndexOf('/');
             while (slash > 0)
             {
-                var dir = pair.Key[..slash];
-                if (badges.TryGetValue(dir, out var existing) && (existing == "M" || existing == badge))
+                var dir = pair.Key.AsSpan(0, slash);
+                if (lookup.TryGetValue(dir, out var existing) && (existing == "M" || existing == badge))
                 {
                     // This ancestor chain is already stamped at least this
                     // strongly ("M" wins over "?") — the walk that set it also
                     // covered everything above it.
                     break;
                 }
-                badges[dir] = badge;
+                lookup[dir] = badge;
                 slash = pair.Key.LastIndexOf('/', slash - 1);
             }
         }
@@ -79,19 +80,19 @@ public static class GitStatusParser
             return new GitWorkingCopyStatus(root, null, files);
         }
 
-        var lines = output.Split('\n');
-        foreach (var raw in lines)
+        var input = output.AsSpan();
+        foreach (var range in input.Split('\n'))
         {
-            var line = raw.TrimEnd('\r');
+            var line = input[range].TrimEnd('\r');
             if (line.Length == 0) continue;
 
             // Branch header lines: "# branch.head main"
             if (line.StartsWith("# branch.head ", StringComparison.Ordinal))
             {
                 var name = line["# branch.head ".Length..].Trim();
-                if (!string.IsNullOrEmpty(name) && !name.Equals("(detached)", StringComparison.OrdinalIgnoreCase))
+                if (!name.IsEmpty && !name.Equals("(detached)", StringComparison.OrdinalIgnoreCase))
                 {
-                    branch = name;
+                    branch = name.ToString();
                 }
                 continue;
             }
@@ -155,32 +156,32 @@ public static class GitStatusParser
         return new GitWorkingCopyStatus(root, branch, files);
     }
 
-    private static (char X, char Y)? ExtractXy(string line)
+    private static (char X, char Y)? ExtractXy(ReadOnlySpan<char> line)
     {
         // "1 XY sub ..." or "u XY sub ..." — characters at positions 2 and 3.
         if (line.Length < 4) return null;
         return (line[2], line[3]);
     }
 
-    private static string? TakePath(string line, int after)
+    private static string? TakePath(ReadOnlySpan<char> line, int after)
     {
         if (line.Length <= after) return null;
-        return line[after..];
+        return line[after..].ToString();
     }
 
-    private static string? TakePathFromOrdinaryFormat(string line, int fieldCountBeforePath)
+    private static string? TakePathFromOrdinaryFormat(ReadOnlySpan<char> line, int fieldCountBeforePath)
     {
         // Skip `fieldCountBeforePath` space-separated tokens, then return the
         // remainder (which is the path; may contain spaces).
         var pos = 0;
         for (var i = 0; i < fieldCountBeforePath; i++)
         {
-            var sp = line.IndexOf(' ', pos);
+            var sp = line[pos..].IndexOf(' ');
             if (sp < 0) return null;
-            pos = sp + 1;
+            pos += sp + 1;
         }
         if (pos >= line.Length) return null;
-        return line[pos..];
+        return line[pos..].ToString();
     }
 
     private static GitFileStatus AggregateXy(char x, char y)
