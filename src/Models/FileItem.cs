@@ -290,23 +290,35 @@ public sealed class FileItem : INotifyPropertyChanged
     /// metadata (size, attributes, timestamps) — e.g. one produced by directory
     /// enumeration — so no extra file-system round trip happens per entry.
     /// </summary>
-    public static FileItem FromFile(FileInfo info, bool loadSmallIcon, bool loadLargeIcon, bool includeOwner)
+    public static FileItem FromFile(FileInfo info, bool loadSmallIcon, bool loadLargeIcon, bool includeOwner) =>
+        FromFile(info, loadSmallIcon, loadLargeIcon, includeOwner, null);
+
+    internal static FileItem FromFile(FileInfo info, bool loadSmallIcon, bool loadLargeIcon, bool includeOwner,
+        Dictionary<string, (string Kind, string Glyph)>? fileTypes)
     {
+        // Scope the cache to one listing so unusual extensions aren't retained.
+        var extension = Path.GetExtension(info.Name.AsSpan());
+        (string Kind, string Glyph) type;
+        if (fileTypes is null || !fileTypes.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(extension, out type))
+        {
+            var key = extension.ToString();
+            type = (key.Length == 0 ? Loc.T("File") : Loc.F("{0} File", key[1..].ToUpperInvariant()),
+                GlyphForName(info.Name, false));
+            if (fileTypes is not null) fileTypes[key] = type;
+        }
         var modified = SafeWriteTime(info);
         var created = SafeCreationTime(info);
         return new FileItem
         {
             Name = info.Name,
             FullPath = info.FullName,
-            Kind = string.IsNullOrWhiteSpace(info.Extension)
-                ? Loc.T("File")
-                : Loc.F("{0} File", info.Extension.TrimStart('.').ToUpperInvariant()),
+            Kind = type.Kind,
             Size = info.Length,
             Modified = modified,
             Created = created,
             OwnerText = includeOwner ? SafeOwner(info) : "",
             AttributeText = FormatAttributes(info.Attributes),
-            IconGlyph = GlyphForName(info.Name, false),
+            IconGlyph = type.Glyph,
             Icon = loadSmallIcon ? IconCache.GetFileIcon(info.FullName) : null,
             LargeIcon = loadLargeIcon ? IconCache.GetFileIconLarge(info.FullName) : null
         };

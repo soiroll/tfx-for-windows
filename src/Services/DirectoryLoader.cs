@@ -79,10 +79,11 @@ internal static class DirectoryLoader
             items.Add(FileItem.FromDirectory(directory, options.LoadSmallIcons, options.LoadLargeIcons, options.IncludeOwner));
         }
 
+        var fileTypes = new Dictionary<string, (string Kind, string Glyph)>(StringComparer.Ordinal);
         foreach (var file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            items.Add(FileItem.FromFile(file, options.LoadSmallIcons, options.LoadLargeIcons, options.IncludeOwner));
+            items.Add(FileItem.FromFile(file, options.LoadSmallIcons, options.LoadLargeIcons, options.IncludeOwner, fileTypes));
         }
 
         return items;
