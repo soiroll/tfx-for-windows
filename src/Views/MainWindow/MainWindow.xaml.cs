@@ -522,6 +522,29 @@ public partial class MainWindow : Window
         WindowTheme.Apply(this);
     }
 
+    protected override void OnPreviewMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnPreviewMouseWheel(e);
+        if (e.Handled || Keyboard.Modifiers != ModifierKeys.Shift || e.Delta == 0)
+        {
+            return;
+        }
+
+        for (var node = e.OriginalSource as DependencyObject; node != null; node = GetParentSafe(node))
+        {
+            if (node is not ScrollViewer { ScrollableWidth: > 0 } viewer)
+            {
+                continue;
+            }
+
+            const double pixelsPerNotch = 96;
+            var distance = e.Delta * pixelsPerNotch / Mouse.MouseWheelDeltaForOneLine;
+            viewer.ScrollToHorizontalOffset(viewer.HorizontalOffset - distance);
+            e.Handled = true;
+            return;
+        }
+    }
+
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left)
