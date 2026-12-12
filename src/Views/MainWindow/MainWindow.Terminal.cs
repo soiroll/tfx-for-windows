@@ -49,12 +49,7 @@ public partial class MainWindow
     // command to the prompt. Scanned on the PTY reader thread; the latest value
     // is used by the "sync to terminal folder" button when no multiplexer query
     // applies. State below is touched only on the single reader thread.
-    private volatile string? _terminalTrackedCwd;
-    private bool _oscInEscape;       // saw ESC, awaiting ]
-    private bool _oscCollecting;     // inside an OSC body
-    private bool _oscSawEscInBody;   // saw ESC inside body, awaiting \ (ST)
-    private readonly List<byte> _oscBytes = new();  // OSC body (no introducer / ST)
-    private readonly List<byte> _oscRaw = new();    // full raw OSC, re-emitted if not a cwd one
+    private readonly TerminalOutputFilter _terminalFilter = new();
 
     /// <summary>
     /// Shared WebView2 environment for both the terminal and the preview. The
@@ -635,7 +630,7 @@ public partial class MainWindow
         // terminal never renders them — otherwise shells that emit them (prompt
         // hooks, oh-my-posh, …) leave stray characters in the line during input.
         // Runs on this single reader thread.
-        var visible = FilterAndTrackOsc(data);
+        var visible = _terminalFilter.Filter(data);
         if (visible.Length == 0)
         {
             return;
@@ -685,7 +680,7 @@ public partial class MainWindow
         // OSC-tracked cwd is reliable only for a PowerShell foreground (tfx injects
         // the reporter there). A cmd / bash sub-shell doesn't update it, so its
         // value would be stale — fall through to that shell's own query instead.
-        var tracked = _terminalTrackedCwd;
+        var tracked = _terminalFilter.CurrentDirectory;
         if (activeKind == TerminalShellKind.PowerShell &&
             !string.IsNullOrEmpty(tracked) && Directory.Exists(tracked))
         {
@@ -1099,7 +1094,7 @@ public partial class MainWindow
             return;
         }
 
-        var text = Encoding.UTF8.GetString(_cwdSyncBytes.ToArray());
+        var text = Encoding.UTF8.GetString(CollectionsMarshal.AsSpan(_cwdSyncBytes));
         var idx = 0;
         while ((idx = text.IndexOf(CwdMarker, idx, StringComparison.Ordinal)) >= 0)
         {
@@ -1142,151 +1137,6 @@ public partial class MainWindow
         s.IndexOf('\x1b') < 0
             ? s
             : System.Text.RegularExpressions.Regex.Replace(s, "\x1b\\[[0-9;?]*[ -/]*[@-~]", "");
-
-    // ─── Passive cwd tracking via OSC 7 / OSC 9;9 ───────────────────────────
-    // Scans the raw PTY byte stream (across reads) for the shell's invisible
-    // working-directory notifications and stores the latest path in
-    // _terminalTrackedCwd. No command is sent and nothing is shown in the pane.
-
-    private byte[] FilterAndTrackOsc(byte[] data)
-    {
-        var output = new List<byte>(data.Length);
-        foreach (var b in data)
-        {
-            if (_oscCollecting)
-            {
-                _oscRaw.Add(b);
-                if (_oscSawEscInBody)
-                {
-                    _oscSawEscInBody = false;
-                    // ESC \ terminates the OSC; anything else means it was malformed.
-                    EndOscCollect(output, terminated: b == 0x5c);
-                    continue;
-                }
-                if (b is 0x07 or 0x9c) // BEL or C1 ST
-                {
-                    EndOscCollect(output, terminated: true);
-                    continue;
-                }
-                if (b == 0x1b) // possible start of ESC \
-                {
-                    _oscSawEscInBody = true;
-                    continue;
-                }
-                _oscBytes.Add(b);
-                if (_oscBytes.Count > 4096) // runaway → give up and pass it through
-                {
-                    EndOscCollect(output, terminated: false);
-                }
-                continue;
-            }
-
-            if (_oscInEscape)
-            {
-                _oscInEscape = false;
-                if (b == 0x5d) // ESC ]  = OSC introducer → start buffering (held back)
-                {
-                    _oscCollecting = true;
-                    _oscBytes.Clear();
-                    _oscRaw.Clear();
-                    _oscRaw.Add(0x1b);
-                    _oscRaw.Add(0x5d);
-                }
-                else
-                {
-                    output.Add(0x1b); // a non-OSC escape (CSI, …) → emit the held ESC …
-                    if (b == 0x1b)
-                    {
-                        _oscInEscape = true; // … another ESC: keep holding
-                    }
-                    else
-                    {
-                        output.Add(b); // … and this byte
-                    }
-                }
-                continue;
-            }
-
-            if (b == 0x1b) // hold the ESC until we know whether it is ESC ]
-            {
-                _oscInEscape = true;
-                continue;
-            }
-            output.Add(b);
-        }
-        return output.ToArray();
-    }
-
-    /// <summary>
-    /// Ends the current OSC: if it is a cwd notification (OSC 7 / OSC 9;9) it is
-    /// consumed (path captured, not forwarded); otherwise the raw sequence is
-    /// passed through to the terminal unchanged.
-    /// </summary>
-    private void EndOscCollect(List<byte> output, bool terminated)
-    {
-        _oscCollecting = false;
-        _oscSawEscInBody = false;
-
-        var body = Encoding.UTF8.GetString(_oscBytes.ToArray());
-        var isCwd = body.StartsWith("7;", StringComparison.Ordinal)
-                 || body.StartsWith("9;9;", StringComparison.Ordinal);
-        if (terminated && isCwd)
-        {
-            var path = ParseOscCwd(body);
-            if (!string.IsNullOrEmpty(path))
-            {
-                _terminalTrackedCwd = path;
-            }
-            // consumed: not forwarded to the terminal
-        }
-        else
-        {
-            output.AddRange(_oscRaw); // not a cwd OSC (or malformed) → forward as-is
-        }
-        _oscBytes.Clear();
-        _oscRaw.Clear();
-    }
-
-    /// <summary>Extracts a filesystem path from an OSC 7 or OSC 9;9 body, or null.</summary>
-    private static string? ParseOscCwd(string body)
-    {
-        if (body.StartsWith("7;", StringComparison.Ordinal))
-        {
-            return PathFromFileUri(body[2..]);
-        }
-        if (body.StartsWith("9;9;", StringComparison.Ordinal))
-        {
-            var p = body[4..].Trim().Trim('"');
-            if (p.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
-            {
-                return PathFromFileUri(p);
-            }
-            return p.Length > 0 ? p : null;
-        }
-        return null;
-    }
-
-    private static string? PathFromFileUri(string uri)
-    {
-        uri = uri.Trim();
-        if (uri.Length == 0)
-        {
-            return null;
-        }
-        try
-        {
-            if (uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
-            {
-                var local = new Uri(uri).LocalPath;
-                return string.IsNullOrEmpty(local) ? null : local;
-            }
-            return uri; // some shells emit a bare path after OSC 7
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
     private void OnTerminalExited()
     {
@@ -1333,7 +1183,7 @@ public partial class MainWindow
     /// <summary>
     /// Augments the shell command line so the shell reports its working directory
     /// via an invisible <c>OSC 9;9</c> on each prompt — tfx strips and tracks it
-    /// (see <see cref="FilterAndTrackOsc"/>), giving the "sync to terminal folder"
+    /// (see <see cref="TerminalOutputFilter.Filter"/>), giving the "sync to terminal folder"
     /// button an accurate cwd without printing anything to the prompt. Currently
     /// done for PowerShell (the default shell); other shells fall back to OSC from
     /// their own shell integration, or to the visible marker command.
@@ -1384,7 +1234,7 @@ public partial class MainWindow
         _shellRequested = false;
         _terminalDropShell = null;
         // Drop the tracked cwd so a fresh shell starts without a stale value.
-        _terminalTrackedCwd = null;
+        _terminalFilter.ClearDirectory();
         if (_terminalPty is not null)
         {
             _terminalPty.OutputReceived -= OnTerminalPtyOutput;
