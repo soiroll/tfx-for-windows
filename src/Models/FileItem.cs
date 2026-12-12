@@ -19,7 +19,8 @@ public sealed class FileItem : INotifyPropertyChanged
     /// </summary>
     public bool IsSearchResult { get; init; }
     public DateTime Created { get; init; }
-    public string CreatedText { get; init; } = "";
+    private string? _createdText;
+    public string CreatedText => _createdText ??= FormatDate(Created);
     public ImageSource? Icon { get; init; }
     public ImageSource? LargeIcon { get; init; }
 
@@ -36,31 +37,38 @@ public sealed class FileItem : INotifyPropertyChanged
     // a metadata change and calls UpdateMutableFrom.
     private long _size;
     private DateTime _modified;
-    private string _sizeText = "";
-    private string _modifiedText = "";
+    private string? _sizeText;
+    private string? _modifiedText;
     private string _ownerText = "";
     private string _attributeText = "";
 
     public long Size
     {
         get => _size;
-        set { if (_size != value) { _size = value; Raise(nameof(Size)); } }
+        set
+        {
+            if (_size == value) return;
+            _size = value;
+            _sizeText = null;
+            Raise(nameof(Size));
+            Raise(nameof(SizeText));
+        }
     }
     public DateTime Modified
     {
         get => _modified;
-        set { if (_modified != value) { _modified = value; Raise(nameof(Modified)); } }
+        set
+        {
+            if (_modified == value) return;
+            _modified = value;
+            _modifiedText = null;
+            Raise(nameof(Modified));
+            Raise(nameof(ModifiedText));
+        }
     }
-    public string SizeText
-    {
-        get => _sizeText;
-        set { if (_sizeText != value) { _sizeText = value; Raise(nameof(SizeText)); } }
-    }
-    public string ModifiedText
-    {
-        get => _modifiedText;
-        set { if (_modifiedText != value) { _modifiedText = value; Raise(nameof(ModifiedText)); } }
-    }
+    // WPF realizes only visible rows. Keep refresh comparisons on raw values.
+    public string SizeText => _sizeText ??= IsDirectory ? "" : FormatSize(Size);
+    public string ModifiedText => _modifiedText ??= FormatDate(Modified);
     public string OwnerText
     {
         get => _ownerText;
@@ -87,8 +95,6 @@ public sealed class FileItem : INotifyPropertyChanged
     {
         Size = source.Size;
         Modified = source.Modified;
-        SizeText = source.SizeText;
-        ModifiedText = source.ModifiedText;
         OwnerText = source.OwnerText;
         AttributeText = source.AttributeText;
     }
@@ -101,8 +107,6 @@ public sealed class FileItem : INotifyPropertyChanged
     public bool HasMutableDifferenceFrom(FileItem other) =>
         Size != other.Size
         || Modified != other.Modified
-        || !string.Equals(SizeText, other.SizeText, StringComparison.Ordinal)
-        || !string.Equals(ModifiedText, other.ModifiedText, StringComparison.Ordinal)
         || !string.Equals(OwnerText, other.OwnerText, StringComparison.Ordinal)
         || !string.Equals(AttributeText, other.AttributeText, StringComparison.Ordinal);
 
@@ -232,8 +236,6 @@ public sealed class FileItem : INotifyPropertyChanged
             IsDirectory = true,
             Modified = modified,
             Created = created,
-            ModifiedText = FormatDate(modified),
-            CreatedText = FormatDate(created),
             OwnerText = includeOwner ? SafeOwner(info) : "",
             AttributeText = FormatAttributes(info.Attributes),
             IconGlyph = FolderGlyph,
@@ -266,11 +268,8 @@ public sealed class FileItem : INotifyPropertyChanged
             Kind = kind,
             IsDirectory = isDirectory,
             Size = size,
-            SizeText = isDirectory ? "" : FormatSize(size),
             Modified = modified,
             Created = DateTime.MinValue,
-            ModifiedText = FormatDate(modified),
-            CreatedText = "",
             OwnerText = "",
             AttributeText = isDirectory ? Loc.T("Directory") : "",
             IconGlyph = GlyphForName(name, isDirectory),
@@ -303,11 +302,8 @@ public sealed class FileItem : INotifyPropertyChanged
                 ? Loc.T("File")
                 : Loc.F("{0} File", info.Extension.TrimStart('.').ToUpperInvariant()),
             Size = info.Length,
-            SizeText = FormatSize(info.Length),
             Modified = modified,
             Created = created,
-            ModifiedText = FormatDate(modified),
-            CreatedText = FormatDate(created),
             OwnerText = includeOwner ? SafeOwner(info) : "",
             AttributeText = FormatAttributes(info.Attributes),
             IconGlyph = GlyphForName(info.Name, false),
@@ -316,18 +312,19 @@ public sealed class FileItem : INotifyPropertyChanged
         };
     }
 
+    private static readonly string[] SizeUnits = ["B", "KB", "MB", "GB", "TB"];
+
     public static string FormatSize(long bytes)
     {
-        string[] units = ["B", "KB", "MB", "GB", "TB"];
         var size = (double)bytes;
         var unit = 0;
-        while (size >= 1000 && unit < units.Length - 1)
+        while (size >= 1000 && unit < SizeUnits.Length - 1)
         {
             size /= 1000;
             unit++;
         }
 
-        return unit == 0 ? $"{bytes} B" : $"{size:0.##} {units[unit]}";
+        return unit == 0 ? $"{bytes} B" : $"{size:0.##} {SizeUnits[unit]}";
     }
 
     private static string FormatDate(DateTime value) =>

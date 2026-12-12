@@ -401,9 +401,22 @@ public partial class MainWindow
 
     private static void DiffApply(ObservableCollection<FileItem> existing, List<FileItem> newItems)
     {
-        if (newItems.Count == 0 && existing.Count == 0)
+        // Metadata-only refreshes need no name sets or collection changes.
+        if (existing.Count == newItems.Count)
         {
-            return;
+            var i = 0;
+            while (i < existing.Count && NameEquals(existing[i].Name, newItems[i].Name))
+            {
+                i++;
+            }
+            if (i == existing.Count)
+            {
+                for (i = 0; i < existing.Count; i++)
+                {
+                    MergeMutable(existing[i], newItems[i]);
+                }
+                return;
+            }
         }
 
         var newNames = new HashSet<string>(newItems.Select(i => i.Name), StringComparer.OrdinalIgnoreCase);
@@ -420,7 +433,7 @@ public partial class MainWindow
         // the linear FindIndexFrom scan — without it, a burst of new files
         // landing at the top of the list (downloads, log rotation) cost a full
         // scan per row, O(n²) across the refresh.
-        var existingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existingNames = new HashSet<string>(existing.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var item in existing)
         {
             existingNames.Add(item.Name);

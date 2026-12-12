@@ -68,8 +68,10 @@ internal static class DirectoryLoader
             // Unreadable / vanished folder: show what we have (usually just "..").
         }
 
-        directories.Sort(static (a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
-        files.Sort(static (a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
+        var comparer = StringComparer.CurrentCultureIgnoreCase;
+        directories.Sort((a, b) => comparer.Compare(a.Name, b.Name));
+        files.Sort((a, b) => comparer.Compare(a.Name, b.Name));
+        items.EnsureCapacity(items.Count + directories.Count + files.Count);
 
         foreach (var directory in directories)
         {
