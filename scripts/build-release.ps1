@@ -42,6 +42,8 @@ dotnet publish $projectPath `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:EnableCompressionInSingleFile=true `
+    -p:CopyOutputSymbolsToPublishDirectory=false `
+    '-p:AllowedReferenceRelatedFileExtensions=.xml%3B.pri%3B.dll.config%3B.exe.config' `
     -p:DebugType=none `
     -p:DebugSymbols=false
 
@@ -54,14 +56,12 @@ if (-not (Test-Path -LiteralPath $exePath)) {
     throw "Release executable was not created: $exePath"
 }
 
-# Single-file sanity check: the only payload should be Tfx.exe. Warn loudly if
-# any extra files slipped into the publish folder (a sign that something is no
-# longer embedded / self-contained as intended).
-$strays = Get-ChildItem -LiteralPath $publishDir -Recurse -File |
-    Where-Object { $_.Name -ne "Tfx.exe" }
+# Treat any unexpected payload as a release build failure.
+$strays = Get-ChildItem -LiteralPath $publishDir -Recurse -File -Force |
+    Where-Object { $_.FullName -ne $exePath }
 if ($strays) {
-    Write-Warning "Unexpected files in the single-file publish folder:"
-    $strays | ForEach-Object { Write-Warning "  $($_.FullName.Substring($publishDir.Length + 1))" }
+    $names = $strays | ForEach-Object { $_.FullName.Substring($publishDir.Length + 1) }
+    throw "Unexpected files in the single-file publish folder: $($names -join ', ')"
 }
 
 $versionInfo = (Get-Item -LiteralPath $exePath).VersionInfo
