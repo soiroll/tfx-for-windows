@@ -5,6 +5,15 @@ namespace Tfx.Tests;
 public class CsvParserTests
 {
     [Fact]
+    public void Parse_MixedFields_SkipsMultilineOverflowAndResetsBuffer()
+    {
+        var rows = CsvParser.Parse("a,b\r\npre\"x,y\"post,plain,\"extra\ncell\"\r\nend,");
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(new[] { "prex,ypost", "plain" }, rows[1]);
+        Assert.Equal(new[] { "end", "" }, rows[2]);
+    }
+
+    [Fact]
     public void Parse_EmptyString_ReturnsEmpty()
     {
         Assert.Empty(CsvParser.Parse(""));

@@ -21,95 +21,67 @@ public static class CsvParser
         }
 
         var row = new List<string>();
-        var field = new System.Text.StringBuilder();
+        System.Text.StringBuilder? field = null;
+        var start = 0;
         var inQuotes = false;
-        var i = 0;
-        while (i < text.Length)
+        for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
-
-            if (inQuotes)
-            {
-                if (c == '"')
-                {
-                    if (i + 1 < text.Length && text[i + 1] == '"')
-                    {
-                        field.Append('"');
-                        i += 2;
-                        continue;
-                    }
-                    inQuotes = false;
-                    i++;
-                    continue;
-                }
-                field.Append(c);
-                i++;
-                continue;
-            }
-
             if (c == '"')
             {
-                inQuotes = true;
-                i++;
-                continue;
-            }
-
-            if (c == delimiter)
-            {
-                row.Add(field.ToString());
-                field.Clear();
-                i++;
-                continue;
-            }
-
-            if (c == '\r' || c == '\n')
-            {
-                row.Add(field.ToString());
-                field.Clear();
-                rows.Add(row);
-                row = new List<string>();
-
-                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+                field ??= new System.Text.StringBuilder();
+                field.Append(text, start, i - start);
+                if (inQuotes && i + 1 < text.Length && text[i + 1] == '"')
                 {
-                    i += 2;
+                    field.Append('"');
+                    i++;
                 }
                 else
                 {
-                    i++;
+                    inQuotes = !inQuotes;
                 }
+                start = i + 1;
                 continue;
             }
 
-            field.Append(c);
-            i++;
+            if (inQuotes || (c != delimiter && c != '\r' && c != '\n')) continue;
+            AddField(i);
+            if (c != delimiter)
+            {
+                FinishRow();
+                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                row = new List<string>(rows[0].Count);
+            }
+            start = i + 1;
         }
 
-        // Trailing field / row (no terminator at EOF).
-        if (field.Length > 0 || row.Count > 0 || inQuotes)
+        if (start < text.Length || field is { Length: > 0 } || row.Count > 0 || inQuotes)
         {
-            row.Add(field.ToString());
+            AddField(text.Length);
+            FinishRow();
+        }
+        return rows;
+
+        void AddField(int end)
+        {
+            // Plain cells need only the final substring. Ignore cells past the header width.
+            if (rows.Count == 0 || row.Count < rows[0].Count)
+            {
+                row.Add(field is { Length: > 0 }
+                    ? field.Append(text, start, end - start).ToString()
+                    : text[start..end]);
+            }
+            field?.Clear();
+        }
+
+        void FinishRow()
+        {
+            if (rows.Count > 0)
+            {
+                while (row.Count < rows[0].Count) row.Add("");
+            }
             rows.Add(row);
         }
-
-        if (rows.Count == 0)
-        {
-            return rows;
-        }
-
-        var width = rows[0].Count;
-        foreach (var r in rows)
-        {
-            while (r.Count < width)
-            {
-                r.Add("");
-            }
-            if (r.Count > width)
-            {
-                r.RemoveRange(width, r.Count - width);
-            }
-        }
-
-        return rows;
     }
 
     public static char DetectDelimiter(string extension) =>
