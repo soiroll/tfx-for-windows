@@ -5,8 +5,8 @@ namespace Tfx;
 /// <summary>Extracts ZIP entries into a newly created directory using Windows filename rules.</summary>
 public static class ArchiveExtraction
 {
-    public const int TempMaxEntries = 100_000;
-    public const long TempMaxBytes = 10L * 1024 * 1024 * 1024;
+    public const int DefaultMaxEntries = 100_000;
+    public const long DefaultMaxBytes = 10L * 1024 * 1024 * 1024;
 
     public static List<string> ExtractSelectionToNewDirectory(
         ZipArchive archive,
@@ -24,7 +24,7 @@ public static class ArchiveExtraction
             var path = selectedPath.Replace('\\', '/');
             var relative = ValidateRelativePath(path);
             if (path.EndsWith('/') && !folders.TryAdd(path, path)) continue;
-            if (selections.TryAdd(path, Path.GetFileName(relative)) && selections.Count > TempMaxEntries)
+            if (selections.TryAdd(path, Path.GetFileName(relative)) && selections.Count > DefaultMaxEntries)
             {
                 throw new InvalidDataException("ZIP selection exceeds the temporary extraction entry limit.");
             }
@@ -41,7 +41,7 @@ public static class ArchiveExtraction
             var folder = FindSelectedFolder(path, folders, longestFolder);
             var selection = folder ?? path;
             if (!selections.TryGetValue(selection, out var name)) continue;
-            if (plan.Count >= TempMaxEntries)
+            if (plan.Count >= DefaultMaxEntries)
             {
                 throw new InvalidDataException("ZIP selection exceeds the temporary extraction entry limit.");
             }
@@ -64,7 +64,7 @@ public static class ArchiveExtraction
         }
         if (result.Count > 0)
         {
-            ExtractToNewDirectory(plan, destination, cancellationToken, onFileExtracted, TempMaxEntries, TempMaxBytes);
+            ExtractToNewDirectory(plan, destination, cancellationToken, onFileExtracted);
         }
         return result;
     }
@@ -115,8 +115,8 @@ public static class ArchiveExtraction
         string destination,
         CancellationToken cancellationToken,
         Action<string>? onFileExtracted = null,
-        int maxEntries = int.MaxValue,
-        long maxBytes = long.MaxValue)
+        int maxEntries = DefaultMaxEntries,
+        long maxBytes = DefaultMaxBytes)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
         if (Directory.Exists(root) || File.Exists(root))

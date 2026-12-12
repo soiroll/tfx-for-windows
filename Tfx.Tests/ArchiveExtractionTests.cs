@@ -83,6 +83,20 @@ public sealed class ArchiveExtractionTests
     }
 
     [Fact]
+    public void FullExtractionEnforcesTheDefaultEntryLimit()
+    {
+        WithArchive((archive, destination) =>
+        {
+            var directory = archive.Entries.Single(entry => entry.FullName.EndsWith('/'));
+            var entries = Enumerable.Repeat((directory, "empty/"), 100_001);
+
+            Assert.Throws<InvalidDataException>(() => ArchiveExtraction.ExtractToNewDirectory(
+                entries, destination, CancellationToken.None));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(destination)!));
+        }, "empty/");
+    }
+
+    [Fact]
     public void RepeatedFileOutputIsRejectedBeforeCreatingOutput()
     {
         WithArchive((archive, destination) =>
