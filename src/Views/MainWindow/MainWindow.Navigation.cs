@@ -403,16 +403,18 @@ public partial class MainWindow
     private int FirstSelectedListingIndex(IReadOnlyList<FileItem> selection)
     {
         var items = _settings.ViewMode == ViewMode.Icons ? IconViewOf(ActivePane).Items : _activeGrid.Items;
-        var min = int.MaxValue;
-        foreach (var s in selection)
+        if (selection.Count == 0) return 0;
+        if (selection.Count == 1) return Math.Max(0, items.IndexOf(selection[0]));
+
+        // Walk the sorted, filtered view once even for Select All.
+        var selected = new HashSet<FileItem>(selection);
+        var index = 0;
+        foreach (var item in items)
         {
-            var idx = items.IndexOf(s);
-            if (idx >= 0 && idx < min)
-            {
-                min = idx;
-            }
+            if (item is FileItem row && selected.Contains(row)) return index;
+            index++;
         }
-        return min == int.MaxValue ? 0 : min;
+        return 0;
     }
 
     /// <summary>
