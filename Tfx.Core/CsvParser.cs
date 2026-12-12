@@ -14,6 +14,10 @@ public static class CsvParser
     public static IReadOnlyList<IReadOnlyList<string>> Parse(string text, char delimiter = ',')
     {
         using var _ = PerformanceTrace.Begin($"CsvParser.Parse(len={text.Length})");
+        if (delimiter is not ('\r' or '\n') && !text.Contains('"'))
+        {
+            return ParsePlain(text, delimiter);
+        }
         var rows = new List<List<string>>();
         if (string.IsNullOrEmpty(text))
         {
@@ -82,6 +86,29 @@ public static class CsvParser
             }
             rows.Add(row);
         }
+    }
+
+    private static List<string[]> ParsePlain(ReadOnlySpan<char> text, char delimiter)
+    {
+        var rows = new List<string[]>();
+        while (!text.IsEmpty)
+        {
+            var end = text.IndexOfAny('\r', '\n');
+            var line = end < 0 ? text : text[..end];
+            var width = rows.Count == 0 ? line.Count(delimiter) + 1 : rows[0].Length;
+            var row = new string[width];
+            var column = 0;
+            foreach (var range in line.Split(delimiter))
+            {
+                row[column++] = line[range].ToString();
+                if (column == width) break;
+            }
+            row.AsSpan(column).Fill("");
+            rows.Add(row);
+            if (end < 0) break;
+            text = text[(end + (text[end..].StartsWith("\r\n") ? 2 : 1))..];
+        }
+        return rows;
     }
 
     public static char DetectDelimiter(string extension) =>
