@@ -46,13 +46,13 @@ public partial class MainWindow
     /// </summary>
     private void IconTile_Loaded(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: FileItem item })
+        if (sender is FrameworkElement { DataContext: FileItem item } tile)
         {
-            RequestThumbnail(item);
+            RequestThumbnail(tile, item);
         }
     }
 
-    private async void RequestThumbnail(FileItem item)
+    private async void RequestThumbnail(FrameworkElement tile, FileItem item)
     {
         if (item.ThumbnailRequested || item.IsDirectory || item.IsParent
             || ArchivePath.Contains(item.FullPath)
@@ -62,7 +62,39 @@ public partial class MainWindow
         }
         item.ThumbnailRequested = true;
 
-        await ThumbnailGate.WaitAsync();
+        // A fast scroll can unload hundreds of tiles before the two shell
+        // workers catch up. Cancel only queued work, never a running COM call.
+        if (!ThumbnailGate.Wait(0))
+        {
+            using var pending = new CancellationTokenSource();
+            void OnUnloaded(object sender, RoutedEventArgs args)
+            {
+                tile.Unloaded -= OnUnloaded;
+                item.ThumbnailRequested = false;
+                pending.Cancel();
+            }
+
+            tile.Unloaded += OnUnloaded;
+            try
+            {
+                await ThumbnailGate.WaitAsync(pending.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            finally
+            {
+                tile.Unloaded -= OnUnloaded;
+            }
+
+            // The semaphore may have granted the slot just before Unloaded.
+            if (pending.IsCancellationRequested)
+            {
+                ThumbnailGate.Release();
+                return;
+            }
+        }
         try
         {
             if (item.Thumbnail is not null)
