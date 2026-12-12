@@ -25,13 +25,15 @@ public class PerformanceBenchmarks
         // Warm up: discard the first run so JIT and cache effects don't skew.
         body();
         var sw = Stopwatch.StartNew();
+        var startBytes = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < iterations; i++)
         {
             body();
         }
         sw.Stop();
+        var bytes = (GC.GetAllocatedBytesForCurrentThread() - startBytes) / iterations;
         var perIter = sw.Elapsed.TotalMilliseconds / iterations;
-        _output.WriteLine($"{label,-50} {iterations,8} x  {perIter,9:0.000} ms/iter  ({sw.ElapsedMilliseconds} ms total)");
+        _output.WriteLine($"{label,-50} {iterations,8} x  {perIter,9:0.000} ms/iter  ({sw.ElapsedMilliseconds} ms total, {bytes} B/iter)");
     }
 
     [Fact]
@@ -101,6 +103,17 @@ public class PerformanceBenchmarks
         Run($"JsonPrettyPrinter depth=4 fanOut=8", 20, () =>
         {
             JsonPrettyPrinter.TryPrettyPrint(text);
+        });
+    }
+
+    [Fact]
+    public void GitStatus_ParseAndBadge_10k()
+    {
+        var output = string.Concat(Enumerable.Range(0, 10000)
+            .Select(i => $"1 .M N... 100644 100644 100644 abc def src/lib/file{i}.cs\r\n"));
+        Run("Git status and badges 10k", 20, () =>
+        {
+            _ = GitStatusParser.Parse("repo", output).DirectoryBadges;
         });
     }
 
