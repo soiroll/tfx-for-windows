@@ -8,6 +8,7 @@ internal sealed record TextPreviewResult(string Text, string EncodingName, strin
 internal static class TextPreviewReader
 {
     private const int MaxPreviewBytes = 256 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     static TextPreviewReader()
     {
@@ -73,10 +74,9 @@ internal static class TextPreviewReader
             return StrictEncoding("iso-2022-jp");
         }
 
-        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-        if (CanDecode(bytes, utf8))
+        if (System.Text.Unicode.Utf8.IsValid(bytes))
         {
-            return utf8;
+            return StrictUtf8;
         }
 
         var eucJp = StrictEncoding("euc-jp");
@@ -105,19 +105,6 @@ internal static class TextPreviewReader
     private static Encoding StrictEncoding(string name) =>
         Encoding.GetEncoding(name, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
 
-    private static bool CanDecode(byte[] bytes, Encoding encoding)
-    {
-        try
-        {
-            encoding.GetString(bytes);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            return false;
-        }
-    }
-
     private static (bool Valid, int Score) ScoreDecodedJapanese(byte[] bytes, Encoding encoding)
     {
         try
@@ -145,26 +132,17 @@ internal static class TextPreviewReader
         }
     }
 
-    private static bool LooksLikeIso2022Jp(byte[] bytes)
+    private static bool LooksLikeIso2022Jp(ReadOnlySpan<byte> bytes)
     {
-        for (var i = 0; i + 2 < bytes.Length; i++)
+        int escape;
+        while ((escape = bytes.IndexOf((byte)0x1B)) >= 0)
         {
-            if (bytes[i] != 0x1B)
-            {
-                continue;
-            }
-
-            if (bytes[i + 1] == 0x24 && (bytes[i + 2] is 0x40 or 0x42))
-            {
-                return true;
-            }
-
-            if (bytes[i + 1] == 0x28 && (bytes[i + 2] is 0x42 or 0x49 or 0x4A))
+            bytes = bytes[(escape + 1)..];
+            if (bytes is [0x24, 0x40 or 0x42, ..] or [0x28, 0x42 or 0x49 or 0x4A, ..])
             {
                 return true;
             }
         }
-
         return false;
     }
 
@@ -179,8 +157,12 @@ internal static class TextPreviewReader
         var lf = 0;
         var cr = 0;
 
-        for (var i = 0; i < text.Length; i++)
+        var i = 0;
+        while (i < text.Length)
         {
+            var next = text.AsSpan(i).IndexOfAny('\r', '\n');
+            if (next < 0) break;
+            i += next;
             if (text[i] == '\r')
             {
                 if (i + 1 < text.Length && text[i + 1] == '\n')
@@ -197,6 +179,7 @@ internal static class TextPreviewReader
             {
                 lf++;
             }
+            i++;
         }
 
         var kinds = 0;
