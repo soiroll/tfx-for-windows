@@ -7,6 +7,8 @@ namespace Tfx;
 
 internal static class GitStatusReader
 {
+    private const int MaxStatusChars = 8 * 1024 * 1024;
+
     // Cache the first Git in an absolute PATH directory. Relative PATH entries
     // can resolve against the folder from which the application was launched.
     private static string? _resolvedGitPath;
@@ -120,20 +122,15 @@ internal static class GitStatusReader
                 return null;
             }
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            // Drain stderr too: git writes warnings there, and once the ~4KB
-            // pipe buffer fills an unread stderr blocks git itself — every
-            // status call then rides the 8s timeout and the badges never load.
-            var stderrDrainTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            var stdoutTask = ReadStatusOutputAsync(process.StandardOutput, cancellationToken);
+            var stderrDrainTask = process.StandardError.BaseStream.CopyToAsync(Stream.Null, cancellationToken);
             var waitTask = process.WaitForExitAsync(cancellationToken);
 
             try
             {
-                // Await (never block) the exit, with an 8s cap. Blocking here with
-                // waitTask.Wait(...) would stall the calling thread for the whole
-                // duration of `git status`; since this is awaited from the UI
-                // thread, that froze the window on slow/large repos.
-                await waitTask.WaitAsync(TimeSpan.FromSeconds(8), cancellationToken);
+                // A child process can keep a redirected pipe open after Git exits.
+                await Task.WhenAll(waitTask, stdoutTask, stderrDrainTask)
+                    .WaitAsync(TimeSpan.FromSeconds(8), cancellationToken);
             }
             catch (TimeoutException)
             {
@@ -152,7 +149,7 @@ internal static class GitStatusReader
             }
 
             var output = await stdoutTask;
-            return GitStatusParser.Parse(root, output);
+            return output is null ? null : GitStatusParser.Parse(root, output);
         }
         catch (OperationCanceledException)
         {
@@ -162,5 +159,23 @@ internal static class GitStatusReader
         {
             return null;
         }
+    }
+
+    private static async Task<string?> ReadStatusOutputAsync(StreamReader reader, CancellationToken cancellationToken)
+    {
+        var buffer = new char[4096];
+        var output = new StringBuilder();
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
+        {
+            if (read > MaxStatusChars - output.Length)
+            {
+                // Keep draining so Git can exit normally, and skip this snapshot.
+                await reader.BaseStream.CopyToAsync(Stream.Null, cancellationToken);
+                return null;
+            }
+            output.Append(buffer, 0, read);
+        }
+        return output.ToString();
     }
 }
