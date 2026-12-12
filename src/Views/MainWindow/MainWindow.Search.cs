@@ -519,11 +519,12 @@ public partial class MainWindow
         }
 
         var items = ItemsOf(pane);
+        var affected = new SearchPathSet(affectedPaths);
         var removed = 0;
         for (var i = items.Count - 1; i >= 0; i--)
         {
             var path = items[i].FullPath;
-            if (!IsAtOrUnderAny(path, affectedPaths))
+            if (!affected.ContainsOrIsAncestorOf(path))
             {
                 continue;
             }
@@ -540,24 +541,6 @@ public partial class MainWindow
             _subfolderSearchMatches = Math.Max(0, _subfolderSearchMatches - removed);
             UpdateStatus();
         }
-    }
-
-    private static bool IsAtOrUnderAny(string path, IEnumerable<string> roots)
-    {
-        foreach (var root in roots)
-        {
-            if (FsHelpers.SamePath(path, root))
-            {
-                return true;
-            }
-            var prefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar;
-            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     /// <summary>
