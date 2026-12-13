@@ -52,7 +52,7 @@ Colors, fonts, and the terminal palette are fully themeable via `config.toml`:
 - Recursive subfolder search: type a query in the search box and press **Enter** to walk the current folder's subtree on a background thread, streaming matches into the active pane. The status bar shows live progress — elapsed time, entries scanned, matches — and keeps the final summary while the results are on screen. **Up / Down** from the search box step through the results; **Esc** (in the search box or in the list) cancels and restores the real listing
 - Git working-copy integration: in explicitly trusted repositories, file rows show a one-character status badge (M / A / ? / D / R / C / U) in the **Git** column and the current branch appears in the status bar as `⎇ name`
 - USB / removable drive hot detection: the folder-tree drive list refreshes when devices are added or removed (via `WM_DEVICECHANGE`)
-- User-editable `%APPDATA%\tfx\config.toml` for tfx-compatible font, color, shortcut, startup, terminal, and per-extension open-with settings
+- User-editable `config.toml` beside `Tfx.exe` for tfx-compatible font, color, shortcut, startup, terminal, and per-extension open-with settings
 - Light and translucent themes from `config.toml`, including custom WPF chrome for transparent windows
 - Configurable terminal launcher: "Open Terminal here" opens at the active pane's folder by default, or uses a user-specified executable and optional argument template from **Terminal Settings...** or `config.toml`
 - Built-in terminal pane (xterm.js in WebView2, toggled with `Ctrl+J`): a real ConPTY shell docked at the window bottom — configurable shell / font / colors via `config.toml [terminal]`, a header `^C` interrupt button, copy / paste, and drag files from a pane onto it to insert their paths. Closing the pane keeps the session running so reopening resumes it (with its scrollback and pane height); the session ends only when the shell exits (e.g. you type `exit`)
@@ -260,7 +260,7 @@ tfx -2 -P -t ~/Downloads
 
 ## Configuration
 
-On startup, tfx creates `%APPDATA%\tfx\config.toml` when it does not already exist. This file uses the same `version = 1` and section names as the macOS tfx configuration guide where the setting makes sense on Windows:
+On startup, tfx creates `config.toml` beside `Tfx.exe` when it does not already exist. This file uses the same `version = 1` and section names as the macOS tfx configuration guide where the setting makes sense on Windows:
 
 See [docs/configuration.md](docs/configuration.md) for the full file format, supported keys, and examples.
 
@@ -270,7 +270,7 @@ Shortcut values use Windows-native modifier names such as `ctrl`, `shift`, and `
 
 Supported sections are `[font]`, `[colors]`, `[opacity]`, `[shortcuts]`, `[startup]`, `[terminal]`, and `[openWith]`. `[font]` sets the UI and monospace fonts and base size, with optional per-pane overrides (`fileList`, `preview`, `terminal`, `folderTree`, each with a `*Size`) that fall back to `mono`. Color keys use the macOS tfx semantic names and are mapped onto WPF theme resources, including toolbar chrome, selection colors, inputs, scrollbars, and Markdown preview CSS. `[opacity].background` controls the transparent window surface. `[startup]` can force single/split layout, the visibility of the preview pane / terminal pane / folder tree, and explicit startup tabs through `leftFolders` / `rightFolders`. `[terminal] app` maps to the Windows executable or app alias, and `[terminal] arguments` is optional because tfx supplies cwd arguments for Windows Terminal, WezTerm, PowerShell, and pwsh. `[openWith]` maps an extension without the leading dot to an executable or app alias used when opening files of that type.
 
-`config.toml` is intended for user-editable preferences. Session state is still saved automatically to `%APPDATA%\tfx\settings.json` on every change and on close.
+`config.toml` is intended for user-editable preferences. Session state is saved automatically to `settings.json` beside `Tfx.exe` on changes and on close. The executable folder must be writable. See the [configuration guide](docs/configuration.md) to carry over settings from an earlier version.
 
 ## Settings
 
@@ -351,7 +351,7 @@ Both packaging scripts consume the already-built `Tfx.exe` above (run `build-rel
 
 Both scripts accept `-Sign` to Authenticode-sign the binaries: the certificate is looked up in the certificate store by subject name (`CODESIGN_CERT` environment variable or `-CertSubject`), and `signtool.exe` from the Windows SDK is located automatically (or pass `-SignToolPath`). `Tfx.exe` is signed in place in the release folder, so whichever script runs first signs it and the other reuses the signed file; `build-installer.ps1 -Sign` additionally signs the uninstaller and `setup.exe` through Inno Setup. Each script verifies the signature before packaging.
 
-The ZIP contains a single top-level folder with `Tfx.exe`, `LICENSE`, `NOTICE`, and the READMEs. The installer is built with [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`); if `ISCC.exe` is not on `PATH` or in the default location, pass `-IsccPath`. The installer adds Start Menu (and optional desktop) shortcuts and an uninstaller, and installs to `Program Files\tfx`.
+The ZIP contains a single top-level folder with `Tfx.exe`, `LICENSE`, `NOTICE`, and the READMEs. The installer is built with [Inno Setup 6](https://jrsoftware.org/isdl.php) (`winget install JRSoftware.InnoSetup`); if `ISCC.exe` is not on `PATH` or in the default location, pass `-IsccPath`. The installer adds Start Menu (and optional desktop) shortcuts and an uninstaller, and lets you install for the current user (default) or for all users. The usual destinations are `%LOCALAPPDATA%\Programs\tfx` and `Program Files\tfx`, respectively. Standard users normally cannot save settings beside an all-users installation under `Program Files`. Choose the current-user installation to save settings under a standard account. An installation in a different mode creates a separate copy.
 
 ---
 

@@ -2,15 +2,13 @@
 
 [English](configuration.md) | 日本語
 
-tfx for Windows はユーザーが編集できる設定を次の場所に保存します。
-
-```text
-%APPDATA%\tfx\
-```
+tfx for Windows は `config.toml` と `settings.json` を `Tfx.exe` と同じフォルダーに保存します。保存先には書き込み権限が必要です。
 
 メインのユーザー編集設定ファイルは `config.toml` です。存在しない場合は起動時に作成されます。既存ファイルは上書きしません。
 
-ウィンドウ位置、最後に開いたパス、ピン留めフォルダー、列設定、表示モードなどのセッション状態は、従来どおり `settings.json` に自動保存されます。手で編集する設定は `config.toml`、アプリが保存する状態は `settings.json` という扱いです。
+ウィンドウ位置、最後に開いたパス、ピン留めフォルダー、列設定、表示モードなどのセッション状態は、`settings.json` に自動保存されます。手で編集する設定は `config.toml`、アプリが保存する状態は `settings.json` という扱いです。
+
+旧版の設定を引き継ぐには、tfx を終了してから `%APPDATA%\tfx\` の `config.toml` と `settings.json` を新しい `Tfx.exe` と同じフォルダーにコピーしてください。`{scripts}` を使っている場合は `scripts` フォルダーもコピーしてください。
 
 ## 編集と自動リロード
 
@@ -535,7 +533,7 @@ dir /b {cwd}
 - `{stem}` — 拡張子**なし**ファイル名（例: `report`）。
 - `{ext}` — 拡張子のみ（ドットなし。例: `pdf`。フォルダーの場合は空）。
 - `{cwd}` — 選択の有無に関わらず、現在のフォルダー。
-- `{scripts}` — `config.toml` と同じ場所の `scripts` フォルダー（`%APPDATA%\tfx\scripts`、必要に応じて自動作成）。絶対パスを書かずに設定と一緒にスクリプトを配布できます。例: `run = "pwsh -File \"{scripts}\\wc.ps1\" {paths}"`。（パス系トークンと異なり `{scripts}` は引用符なしで置換されるため、空白を含む可能性がある場合は自分で引用符で囲んでください。）
+- `{scripts}` — `config.toml` と同じ場所の `scripts` フォルダー（`Tfx.exe` と同じ場所に必要に応じて自動作成）。絶対パスを書かずに設定と一緒にスクリプトを配布できます。例: `run = "pwsh -File \"{scripts}\\wc.ps1\" {paths}"`。（パス系トークンと異なり `{scripts}` は引用符なしで置換されるため、空白を含む可能性がある場合は自分で引用符で囲んでください。）
 
 すべての条件が合致したときのみコマンドが表示されます。例: `extensions = ["png", "jpg"]` と `selection = "single"` を指定すると、`.png` または `.jpg` を 1 つだけ選んだときにのみ表示されます。`name` または `run` が欠けたエントリは設定警告として報告され、無視されます。
 

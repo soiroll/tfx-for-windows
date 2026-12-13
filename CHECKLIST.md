@@ -245,7 +245,10 @@
 
 ## 16. 設定の永続化
 
-`%APPDATA%\tfx\settings.json` を確認：
+- [ ] インストーラーで「現在のユーザーのみ」と「すべてのユーザー」を選べる
+- [ ] 「現在のユーザーのみ」でインストールし、標準ユーザーで起動・終了すると `Tfx.exe` の隣に設定ファイルが保存される
+
+`Tfx.exe` と同じフォルダーの `settings.json` を確認：
 
 - [ ] LeftPath / RightPath
 - [ ] ActivePane
@@ -262,9 +265,10 @@
 
 ## 17. `config.toml`
 
-`%APPDATA%\tfx\config.toml` を確認：
+`Tfx.exe` と同じフォルダーの `config.toml` を確認：
 
-- [ ] ファイルが存在しない状態で起動すると、`version = 1` 付きの既定ファイルが作成される
+- [ ] 別の作業フォルダーから初回起動して終了すると、`Tfx.exe` と同じフォルダーに `version = 1` 付きの `config.toml` と `settings.json` が作成される
+- [ ] 「設定ファイルを編集...」で開いた `config.toml` の変更が保存後に自動反映される
 - [ ] `[shortcuts]` の `reload = "f5"`、`goBack = "alt+left"`、`goForward = "alt+right"`、`goUp = "alt+up"` が反映される
 - [ ] `[colors]` のライトモードサンプルを適用すると、ツールバー、入力欄、ファイル一覧、プレビュー、ステータスバーがライト配色になる
 - [ ] `[opacity] background = 0.0` でも、上部ツールバーの空き領域を掴んで移動でき、右端ドラッグで幅変更できる

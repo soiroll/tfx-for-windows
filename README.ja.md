@@ -51,7 +51,7 @@ tfx for Windows は、キーボード操作を重視した Windows 向けのダ�
 - 検索ボックスで Enter を押す recursive subfolder search。ステータスバーに経過時間・走査件数・一致件数を表示し、結果表示中はその要約を維持。検索ボックスから **↑ / ↓** で結果を選択でき、**Esc**(検索ボックスまたは一覧)で中止して元の一覧に戻る。
 - 信頼済みとして設定した Git 作業ツリーでは **Git** 列に `M` / `A` / `?` などのバッジを表示し、ステータスバーに branch を表示。
 - USB / リムーバブルドライブの追加・削除を検出してフォルダーツリーを更新。
-- `%APPDATA%\tfx\config.toml` による tfx 互換のフォント、カラー、ショートカット、起動、ターミナル、拡張子別 open-with 設定。
+- `Tfx.exe` と同じフォルダーの `config.toml` による tfx 互換のフォント、カラー、ショートカット、起動、ターミナル、拡張子別 open-with 設定。
 - `config.toml` によるライトテーマ、透過テーマ、カスタムウィンドウ chrome。
 - ターミナルは未設定でもアクティブペインのフォルダーで開きます。WezTerm / Windows Terminal / PowerShell / pwsh には既定の cwd 引数を補います。
 - 内蔵ターミナルペイン（WebView2 上の xterm.js、`Ctrl+J` で開閉）: ウィンドウ下部にドッキングする本物の ConPTY シェル。シェル / フォント / 配色は `config.toml [terminal]` で設定でき、ヘッダーの `^C` 中断ボタン、コピー / 貼り付け、ファイルペインからのドラッグでパス入力に対応。閉じてもセッションは生き続け、再度開くと（スクロールバックとペイン高さも）そのまま再開します。終了は `exit` などでシェル自体を終了したときのみです。
@@ -148,7 +148,7 @@ tfx -2 -P -t ~/Downloads
 
 ## 設定
 
-ユーザー編集用の設定ファイルは `%APPDATA%\tfx\config.toml` です。ファイルが存在しない場合は起動時に作成されます。`version = 1` と tfx のセクション名を使いつつ、ショートカットは Windows で自然な `ctrl`、`alt`、`shift` 表記に統一しています。
+ユーザー編集用の設定ファイルは `Tfx.exe` と同じフォルダーの `config.toml` です。ファイルが存在しない場合は起動時に作成されます。`version = 1` と tfx のセクション名を使いつつ、ショートカットは Windows で自然な `ctrl`、`alt`、`shift` 表記に統一しています。
 
 詳しくは [docs/configuration.ja.md](docs/configuration.ja.md) を参照してください。
 
@@ -163,7 +163,7 @@ tfx -2 -P -t ~/Downloads
 - `[terminal]`: 外部ターミナル。未設定でもアクティブペインのフォルダーで開きます。
 - `[openWith]`: 拡張子ごとの起動アプリ。
 
-ウィンドウ位置、最後に開いたフォルダー、ピン留め、列設定などのセッション状態は `%APPDATA%\tfx\settings.json` に自動保存されます。初期化したい場合は該当ファイルを削除してください。
+ウィンドウ位置、最後に開いたフォルダー、ピン留め、列設定などのセッション状態は `Tfx.exe` と同じフォルダーの `settings.json` に自動保存されます。保存先には書き込み権限が必要です。旧版からの引き継ぎは [設定ガイド](docs/configuration.ja.md) を参照してください。初期化したい場合は該当ファイルを削除してください。
 
 ---
 
@@ -207,7 +207,7 @@ dotnet run -- "C:\path\to\folder"
 
 どちらのスクリプトも `-Sign` を付けると Authenticode 署名を行います。証明書は証明書ストアからサブジェクト名で選び（環境変数 `CODESIGN_CERT`、または `-CertSubject`）、Windows SDK の `signtool.exe` は自動検出します（見つからなければ `-SignToolPath`）。`Tfx.exe` はリリースフォルダー内でその場で署名されるため、先に実行した方が署名し、もう一方は署名済みファイルをそのまま使います。`build-installer.ps1 -Sign` は加えてアンインストーラーと `setup.exe` を Inno Setup 経由で署名します。いずれもパッケージ化の前に署名を検証します。
 
-ZIP は単一のトップレベルフォルダーに `Tfx.exe`・`LICENSE`・`NOTICE`・README 類を格納します。インストーラーは [Inno Setup 6](https://jrsoftware.org/isdl.php)（`winget install JRSoftware.InnoSetup`）で作成します。`ISCC.exe` が `PATH` や既定の場所に無い場合は `-IsccPath` で指定してください。インストーラーはスタートメニュー（任意でデスクトップ）ショートカットとアンインストーラーを追加し、`Program Files\tfx` にインストールします。
+ZIP は単一のトップレベルフォルダーに `Tfx.exe`・`LICENSE`・`NOTICE`・README 類を格納します。インストーラーは [Inno Setup 6](https://jrsoftware.org/isdl.php)（`winget install JRSoftware.InnoSetup`）で作成します。`ISCC.exe` が `PATH` や既定の場所に無い場合は `-IsccPath` で指定してください。インストーラーはスタートメニュー（任意でデスクトップ）ショートカットとアンインストーラーを追加します。現在のユーザーのみ（既定）と、すべてのユーザー向けのインストールを選べます。通常のインストール先はそれぞれ `%LOCALAPPDATA%\Programs\tfx` と `Program Files\tfx` です。全ユーザー向けの既定先 `Program Files` では、通常、標準ユーザーは設定を保存できません。標準ユーザーで設定を保存するには、現在のユーザーのみを選んでください。以前と異なるインストール方式を選ぶと、別のコピーがインストールされます。
 
 ---
 
@@ -215,7 +215,7 @@ ZIP は単一のトップレベルフォルダーに `Tfx.exe`・`LICENSE`・`NO
 
 - Delete 系操作は既定で Recycle Bin へ移動します。完全削除は `Shift + Delete` です。
 - Markdown / HTML プレビューは WebView2 を使い、JavaScript、画面遷移、別ウィンドウ、ダウンロードを無効にします。「画像を読み込む」を押したときだけ、現在のプレビューに HTTPS 画像と、共有フォルダーやリンクを経由しないローカル画像を読み込みます。文書全体の表示サイズに収まる画像を表示します。
-- PDF preview は disk cache、shell cache、外部 `pdftoppm`、`Windows.Data.Pdf`、shell thumbnail provider の順に試します。`%APPDATA%\tfx\settings.json` の `"AutoDetectPdfRenderer": false` が既定値です。自動検出を有効にする場合は `true` に設定します。信頼済みの実行ファイルを指定する場合は `PdfRendererPath` に絶対パスを設定します。既存の明示設定は引き続き適用されます。外部レンダラーは Job Object でメモリを256 MiB、実行時間を8秒に制限しますが、ユーザーと同じファイル・ネットワーク権限で動作します。
+- PDF preview は disk cache、shell cache、外部 `pdftoppm`、`Windows.Data.Pdf`、shell thumbnail provider の順に試します。`Tfx.exe` と同じフォルダーの `settings.json` の `"AutoDetectPdfRenderer": false` が既定値です。自動検出を有効にする場合は `true` に設定します。信頼済みの実行ファイルを指定する場合は `PdfRendererPath` に絶対パスを設定します。既存の明示設定は引き続き適用されます。外部レンダラーは Job Object でメモリを256 MiB、実行時間を8秒に制限しますが、ユーザーと同じファイル・ネットワーク権限で動作します。
 - Git 連携には `PATH` 上の `git.exe` と、`config.toml` の [`[git] trustedRoots`](docs/configuration.ja.md#git) 設定が必要です。信頼済みの作業ツリーでだけ自動更新されます。
 - ZIP 内の項目を開く・コピーする・ドラッグする操作では、一度の一時展開に最大10万項目、展開後10 GiBの上限があります。一括展開では出力名の衝突や不正な名前を検査し、一時ディレクトリで処理してから出力先に移動します。
 - **「ターミナルのフォルダーへ同期」の cwd 取得:** tfx は**プロンプトに文字を出さずに**カレントディレクトリを取得します。内蔵の **PowerShell** には、起動時に**非表示の `OSC 9;9` cwd レポーターを自動注入**します（`-EncodedCommand` で渡し、プロファイル読み込み後に実行して oh-my-posh / Starship / 独自プロンプトを内側で呼び、FileSystem の場所のときだけ送出）。そのシーケンスは tfx が画面から除去するので何も表示されません。加えて、各種シェル統合（Windows Terminal、oh-my-posh、Starship 等）が出す `OSC 7` / `OSC 9;9` も利用します。wtmux 使用時は wtmux に問い合わせます（下記）。これらが無い場合（`cmd` や cwd を出さないカスタムシェル等）のみ、可視の `[tfx:cwd]…[tfx:end]` コマンドにフォールバックします。移動は返ったパスが実在ディレクトリのときのみ行います。

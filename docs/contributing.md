@@ -113,7 +113,7 @@ dotnet test Tfx.Tests/Tfx.Tests.csproj --filter "FullyQualifiedName~PerformanceB
 Enable runtime tracing in the application itself by either:
 
 - Setting the environment variable `TFX_PERFORMANCE_LOGS=1` before launching `Tfx.exe` / `dotnet run`. The env var wins over the in-app setting so CI and scripted runs do not have to flip a flag.
-- Toggling the persisted setting `ShowPerformanceLogs` in `%APPDATA%\tfx\settings.json`.
+- Toggling the persisted setting `ShowPerformanceLogs` in `settings.json` beside `Tfx.exe`.
 
 When tracing is on, `PerformanceTrace.Begin(...)` and `Measure(...)` calls in hot paths (`DirectoryLoader.Load`, `PreviewLoader.Load`, `ApplySearchFilter`, `CsvParser.Parse`, `JsonPrettyPrinter.TryPrettyPrint`) print one line each to `Debug` and the console:
 

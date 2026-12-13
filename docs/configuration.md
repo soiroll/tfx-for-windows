@@ -2,15 +2,13 @@
 
 English | [日本語](configuration.ja.md)
 
-tfx for Windows stores user-editable configuration under:
-
-```text
-%APPDATA%\tfx\
-```
+tfx for Windows stores `config.toml` and `settings.json` beside `Tfx.exe`. The folder must be writable.
 
 The main user-editable configuration file is `config.toml`. tfx creates it on startup when it does not already exist. Existing files are not overwritten.
 
-Session state such as window placement, the last-opened paths, pinned folders, column layout, and view mode is still saved automatically to `settings.json`. Use `config.toml` for hand-written preferences; use `settings.json` as app-owned state.
+Session state such as window placement, the last-opened paths, pinned folders, column layout, and view mode is saved automatically to `settings.json`. Use `config.toml` for hand-written preferences; use `settings.json` as app-owned state.
+
+To carry over settings from an earlier version, close tfx and copy `config.toml` and `settings.json` from `%APPDATA%\tfx\` to the folder containing the new `Tfx.exe`. If your configuration uses `{scripts}`, copy the `scripts` folder as well.
 
 ## Editing and Live Reload
 
@@ -553,7 +551,7 @@ Tokens substituted in `run`:
 - `{stem}` — the file name **without** extension, e.g. `report`.
 - `{ext}` — the extension only, without the dot, e.g. `pdf` (empty for folders).
 - `{cwd}` — the current folder, regardless of selection.
-- `{scripts}` — the `scripts` folder next to `config.toml` (`%APPDATA%\tfx\scripts`), created on demand. Use it to ship scripts alongside the config without hard-coding an absolute path — e.g. `run = "pwsh -File \"{scripts}\\wc.ps1\" {paths}"`. (Unlike the path tokens, `{scripts}` is substituted raw, so quote it yourself when the path may contain spaces.)
+- `{scripts}` — the `scripts` folder next to `config.toml` (beside `Tfx.exe`), created on demand. Use it to ship scripts alongside the config without hard-coding an absolute path — e.g. `run = "pwsh -File \"{scripts}\\wc.ps1\" {paths}"`. (Unlike the path tokens, `{scripts}` is substituted raw, so quote it yourself when the path may contain spaces.)
 
 All filters must match for the command to appear: e.g. `extensions = ["png", "jpg"]` with `selection = "single"` shows the command only when exactly one `.png` or `.jpg` file is selected. An entry missing `name` or `run` is reported as a config warning and skipped.
 
