@@ -93,7 +93,10 @@ internal static class TerminalLauncher
             // argument and be re-interpreted as additional arguments or
             // commands. Escape any embedded `"` first (Windows command-line
             // rules: double the quote).
-            var safe = "\"" + (workingDirectory ?? string.Empty).Replace("\"", "\"\"") + "\"";
+            var path = workingDirectory ?? string.Empty;
+            // Double trailing backslashes so they don't escape the closing quote.
+            var trailingBackslashes = path.Length - path.TrimEnd('\\').Length;
+            var safe = "\"" + path.Replace("\"", "\"\"") + new string('\\', trailingBackslashes) + "\"";
             // If the template already wraps {path} in quotes, strip those so we
             // don't end up with nested ""..."" pairs.
             args = args
