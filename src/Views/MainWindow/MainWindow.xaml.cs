@@ -87,10 +87,8 @@ public partial class MainWindow : Window
         _activeGrid = LeftGrid;
         ApplyLocalization();
 
-        var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "tfx");
-        Directory.CreateDirectory(appData);
-        _settingsPath = Path.Combine(appData, "settings.json");
-        _configPath = Path.Combine(appData, "config.toml");
+        _settingsPath = Path.Combine(AppContext.BaseDirectory, "settings.json");
+        _configPath = Path.Combine(AppContext.BaseDirectory, "config.toml");
 
         LoadSettings();
         LoadConfig();

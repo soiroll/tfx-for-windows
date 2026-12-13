@@ -44,14 +44,14 @@ public sealed class AppConfig
 
     public static AppConfig LoadOrCreate(string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-        if (!File.Exists(path))
-        {
-            File.WriteAllText(path, DefaultToml, Encoding.UTF8);
-        }
-
         try
         {
+            Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
+            if (!File.Exists(path))
+            {
+                File.WriteAllText(path, DefaultToml, Encoding.UTF8);
+            }
+
             return Parse(File.ReadAllText(path, Encoding.UTF8));
         }
         catch (Exception ex)
