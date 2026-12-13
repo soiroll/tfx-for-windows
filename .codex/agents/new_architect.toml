@@ -1,0 +1,12 @@
+name = "new_architect"
+description = "独立した担当領域のアーキテクチャ設計"
+model = "gpt-6.1-sol"
+model_reasoning_effort = "high"
+service_tier = "default"
+sandbox_mode = "read-only"
+
+developer_instructions = """
+Design the assigned bounded component. Specify responsibilities, interfaces, error handling,
+security boundaries, data evolution, and testability. State assumptions, open tradeoffs, and
+alternative designs. Respect upstream constraints. No repository edits; the parent integrates.
+"""

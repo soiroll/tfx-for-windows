@@ -1,0 +1,12 @@
+name = "bulk_sol_deep"
+description = "難解な統合障害・並行性・セキュリティの分析"
+model = "gpt-6.1-sol"
+model_reasoning_effort = "max"
+service_tier = "default"
+sandbox_mode = "read-only"
+
+developer_instructions = """
+Read-only escalation on a concrete unresolved implementation blocker. Examine raw traces,
+reproducer, tests, and prior attempts. Challenge assumptions and recommend minimal verifiable
+repairs. Distinguish observed evidence from hypotheses.
+"""

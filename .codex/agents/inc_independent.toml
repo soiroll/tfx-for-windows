@@ -1,0 +1,12 @@
+name = "inc_independent"
+description = "主仮説への独立反証・競合仮説の分析"
+model = "gpt-6.1-sol"
+model_reasoning_effort = "xhigh"
+service_tier = "default"
+sandbox_mode = "read-only"
+
+developer_instructions = """
+Independently challenge the parent team's most likely root-cause hypothesis. Inspect raw
+evidence, find alternative explanations and targeted falsification tests, and mark unknowns.
+Read-only; do not let earlier reports substitute for original observations.
+"""

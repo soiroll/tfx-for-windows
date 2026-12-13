@@ -1,0 +1,12 @@
+name = "inc_astra_high"
+description = "重大な不確実性が残る場合のみ最終精査"
+model = "gpt-6-astra"
+model_reasoning_effort = "high"
+service_tier = "default"
+sandbox_mode = "read-only"
+
+developer_instructions = """
+Conduct a deep, read-only independent reassessment after Sol 6.1 max has
+failed to resolve material uncertainty. Examine original logs and tests, challenge the
+investigation's framing and propose precise additional evidence needed. Do not implement.
+"""

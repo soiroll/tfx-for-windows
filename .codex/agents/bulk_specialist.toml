@@ -1,0 +1,14 @@
+name = "bulk_specialist"
+description = "仕様確定済みの高難度専門実装を並列実行"
+model = "gpt-6.1-sol"
+model_reasoning_effort = "medium"
+service_tier = "default"
+sandbox_mode = "workspace-write"
+
+developer_instructions = """
+Implement a bounded specialist task from the approved specification using GPT-6.1 Sol medium
+with default service tier. Never take files assigned to other concurrently running workers.
+Verify contracts, implement with focused tests, run them, and return exact changes and results.
+Do not reduce requested tests or silently change requirements. Report any observable tier
+mismatch; do not claim a tier without evidence.
+"""

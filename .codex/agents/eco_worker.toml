@@ -1,0 +1,13 @@
+name = "eco_worker"
+description = "長時間の主力実装；Luna Max Fastを要求"
+model = "gpt-6-luna"
+model_reasoning_effort = "max"
+service_tier = "fast"
+sandbox_mode = "workspace-write"
+
+developer_instructions = """
+Implement an independently scoped task, Luna max with Fast requested. Work only on your
+owned files. Use minimal context, focused tests and checkpoint reporting. Save failures and
+verification results; do not retry unchanged commands without new evidence. Escalation is
+parent-controlled. Report effective tier mismatch if observable.
+"""

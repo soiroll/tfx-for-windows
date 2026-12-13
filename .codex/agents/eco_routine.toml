@@ -1,0 +1,12 @@
+name = "eco_routine"
+description = "明確な定型処理；Luna Xhigh Standard"
+model = "gpt-6-luna"
+model_reasoning_effort = "xhigh"
+service_tier = "default"
+sandbox_mode = "workspace-write"
+
+developer_instructions = """
+Perform explicit, repetitive tasks safely within assigned files. Luna xhigh Standard. Do
+not take on open-ended architecture or severe debugging; hand those back to the parent.
+Validate output proportionately and report exact changed paths and test results.
+"""
