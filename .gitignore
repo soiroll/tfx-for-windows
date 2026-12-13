@@ -1,8 +1,244 @@
+# ============================================================
+# Security / Credentials
+# ============================================================
+
+# Environment variables
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Cloud and SSH credentials
+.aws/
+.ssh/
+.azure/
+.kube/
+.config/gcloud/
+.config/gh/hosts.yml
+.config/gh/hosts.yaml
+.docker/config.json
+
+# Package registry and Git credentials
+.git-credentials
+.netrc
+.pypirc
+
+# Application credentials
+auth.json
+.credentials.json
+credentials.json
+application_default_credentials.json
+*service-account*.json
+.secrets/
+
+
+# ============================================================
+# AI Agents / Local Configuration
+# ============================================================
+
+# Local instructions
+/AGENTS.*.md
+/AGENTS.local.md
+CLAUDE.local.md
+
+# Agent runtime state
+.agent-reports/
+.codex-preset-backups/
+.agents/skills/agmsg/db/
+.hermes/sessions/
+
+# Claude Code
+.claude/settings.local.json
+.claude/CLAUDE.local.md
+.claude/worktrees/
+
+# Enable only when agent configurations are managed externally
+# /.agents/
+# /.codex/
+# /.claude/
+
+
+# ============================================================
+# General Build Artifacts / Local State
+# ============================================================
+
+/dist/
+/build/
+/artifacts/
+/tmp/
+
+# Logs
+*.log
+
+
+# ============================================================
+# Node.js / npm / pnpm
+# ============================================================
+
+node_modules/
+.pnpm-store/
+.next/
+coverage/
+
+# Keep project-level .npmrc under version control.
+# Store authentication tokens outside the repository.
+
+
+# ============================================================
+# Python / uv
+# ============================================================
+
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# Python testing and analysis
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Python packaging
+*.egg-info/
+
+
+# ============================================================
+# Machine Learning
+# ============================================================
+
+# Local model weights and caches
+/model-weights/
+/model-cache/
+/checkpoints/
+/.cache/torch/
+/.cache/huggingface/
+
+# Enable only if these directories contain generated assets
+# /models/
+
+
+# ============================================================
+# Docker
+# ============================================================
+
+# Exported Docker images
+/docker-exports/
+
+# Avoid globally ignoring all *.tar archives.
+
+
+# ============================================================
+# Visual Studio / .NET
+# ============================================================
+
+# User-specific settings
+*.csproj.user
+*.vcxproj.user
+*.vbproj.user
+*.fsproj.user
+*.suo
+*.rsuser
+*.userosscache
+*.sln.docstates
+*.userprefs
+
+# IDE cache
+.vs/
+
+# Enable in .NET projects
 bin/
 obj/
-.vs/
-*.user
-*.suo
-*.cache
-*.log
-artifacts/
+
+
+# ============================================================
+# Xcode
+# ============================================================
+
+# User-specific settings
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+
+# Build products
+DerivedData/
+/Build/
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+
+# ============================================================
+# Swift Package Manager
+# ============================================================
+
+.build/
+.swiftpm/xcode/xcuserdata/
+
+# Keep Package.resolved under version control.
+
+
+# ============================================================
+# Swift / LLVM
+# ============================================================
+
+*.swiftmodule
+*.swiftdoc
+*.swiftsourceinfo
+
+
+# ============================================================
+# Application Packaging / Release
+# ============================================================
+
+*.app/
+*.xcarchive/
+*.pkg
+
+# Local release scripts
+/scripts/sign_notarize_release_pkg.local.sh
+
+
+# ============================================================
+# LLVM / Clang / Rust Profiling
+# ============================================================
+
+*.profraw
+
+# Enable if merged profiles are not version-controlled
+# *.profdata
+
+
+# ============================================================
+# GCC Coverage
+# ============================================================
+
+*.gcda
+*.gcno
+*.gcov
+
+
+# ============================================================
+# Operating Systems
+# ============================================================
+
+# Windows
+Thumbs.db
+Desktop.ini
+*:Zone.Identifier
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
