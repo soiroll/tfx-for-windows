@@ -435,11 +435,12 @@ Drop files or folders onto an empty prompt in the built-in PowerShell, cmd, or B
 
 #### Built-in terminal operations
 
-- **Interrupt** — the `^C` button in the terminal pane header sends an interrupt (Ctrl+C / ETX `0x03`) to the running command. This is the dependable way to interrupt because the in-page keyboard `Ctrl+C` isn't delivered to the shell on all setups.
-- **Copy** — `Ctrl+C` with a selection, or `Ctrl+Shift+C`, copies the selection to the clipboard. `Ctrl+C` with no selection sends the interrupt instead.
+- **Focus** — click either the file list or the terminal to direct keyboard input there. From either Shell or Output, use `focusFilePane` (default `Ctrl+1`) to return to the file list. Arrow keys and other terminal keys are handled by the focused terminal.
+- **Interrupt** — `Ctrl+C` in Shell when no text is selected, or the `^C` header button, sends an interrupt (ETX `0x03`) to the running command.
+- **Copy** — `Ctrl+C` or `Ctrl+Shift+C` copies selected text from either Shell or Output to the clipboard.
 - **Paste** — `Ctrl+V` or `Ctrl+Shift+V` pastes clipboard text into the shell.
 - **Insert paths** — drag files / folders from a file pane onto the terminal to type their paths (see above).
-- **Close** — the `×` button, `Ctrl+J`, or typing `exit` closes the pane. Reopening starts a fresh shell.
+- **Close** — the `×` button, `toggleTerminal` (default `Ctrl+J`), or typing `exit` closes the pane. The toggle shortcut works in both Shell and Output. Change the configured binding if the shell needs the same key. Closing the pane keeps the shell session running, and `exit` terminates it.
 
 ### `[openWith]`
 

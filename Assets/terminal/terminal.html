@@ -72,10 +72,9 @@
   var activeTab = "shell";
   var outputUsed = false;   // reveal the tab strip once Output has content
   var pendingActivate = null;  // tab requested before init finished
-  // {ctrl,shift,alt,key} combo that returns focus to the file list. Sent by the
-  // host from config.toml [shortcuts] focusFilePane. WebView2 owns most keys, so
-  // the shell intercepts this one and tells the host to focus the file pane.
+  // Configured host shortcuts shared by the Shell and Output tabs.
   var focusFilesKey = null;
+  var toggleTerminalKey = null;
 
   function post(obj) {
     if (window.chrome && window.chrome.webview) {
@@ -117,6 +116,7 @@
   function applyOptions(options) {
     if (!ready || !options) { return; }
     focusFilesKey = options.focusFilesKey || null;
+    toggleTerminalKey = options.toggleTerminalKey || null;
     ["shell", "output"].forEach(function (target) {
       var t = terms[target];
       if (!t) { return; }
@@ -152,16 +152,47 @@
   }
 
   function matchesKey(e, spec) {
-    if (!spec || !spec.key) { return false; }
+    if (!spec || !spec.keyCode || e.metaKey) { return false; }
     if (!!spec.ctrl !== !!e.ctrlKey) { return false; }
     if (!!spec.shift !== !!e.shiftKey) { return false; }
     if (!!spec.alt !== !!e.altKey) { return false; }
-    return (e.key || "").toLowerCase() === String(spec.key).toLowerCase();
+    // Chromium on Windows exposes the virtual key code, including shifted
+    // punctuation and layout-specific OEM keys used by WPF shortcuts.
+    return e.keyCode === spec.keyCode;
+  }
+
+  function handleTerminalKey(e, target) {
+    if (e.type !== "keydown" || e.isComposing || e.keyCode === 229) { return true; }
+    var action = matchesKey(e, toggleTerminalKey) ? "toggleTerminal" :
+      matchesKey(e, focusFilesKey) ? "focusFiles" : null;
+    if (action) {
+      if (!e.repeat) { post({ type: action }); }
+      e.preventDefault();
+      return false;
+    }
+    if (!e.ctrlKey || e.altKey || e.metaKey) { return true; }
+    var term = terms[target];
+    if (e.keyCode === 67) { // C
+      if (term.hasSelection()) {
+        copySelection(term, target === "shell" && !e.shiftKey);
+      } else if (target === "shell" && !e.shiftKey) {
+        post({ type: "input", dataB64: bytesToB64("\x03") });
+      }
+      e.preventDefault();
+      return false;
+    }
+    if (e.keyCode === 86) { // V
+      if (target === "shell") { pasteClipboard(); }
+      e.preventDefault();
+      return false;
+    }
+    return true;
   }
 
   function initInner(options) {
     options = options || {};
     focusFilesKey = options.focusFilesKey || null;
+    toggleTerminalKey = options.toggleTerminalKey || null;
 
     var shell = makeTerminal(options, true);
     terms.shell = shell.term;
@@ -175,39 +206,19 @@
 
     fitAll();
 
-    // Copy / paste / interrupt handling on the interactive shell only.
-    terms.shell.attachCustomKeyEventHandler(function (e) {
-      if (e.type !== "keydown") { return true; }
-      // Return focus to the file list (checked before the Ctrl-only handling so
-      // a non-Ctrl binding still works).
-      if (matchesKey(e, focusFilesKey)) {
-        post({ type: "focusFiles" });
-        e.preventDefault();
-        return false;
-      }
-      if (!e.ctrlKey || e.altKey || e.metaKey) {
-        return true;
-      }
-      var k = (e.key || "").toLowerCase();
-      var isC = k === "c" || e.keyCode === 67;
-      var isV = k === "v" || e.keyCode === 86;
-      if (e.shiftKey) {
-        if (isC) { copySelection(); e.preventDefault(); return false; }
-        if (isV) { pasteClipboard(); e.preventDefault(); return false; }
-        return true;
-      }
-      if (isC) {
-        if (terms.shell.hasSelection()) {
-          copySelection();
-          terms.shell.clearSelection();
-        } else {
-          post({ type: "input", dataB64: bytesToB64("") });  // 0x03 = Ctrl+C
+    ["shell", "output"].forEach(function (target) {
+      var pane = document.getElementById("pane-" + target);
+      terms[target].attachCustomKeyEventHandler(function (e) {
+        return handleTerminalKey(e, target);
+      });
+      // xterm handles clicks and selection within its own element. Only
+      // clicks on the surrounding padding need an explicit focus request.
+      pane.addEventListener("mousedown", function (e) {
+        if (e.target === pane && e.button === 0) {
+          e.preventDefault();
+          terms[target].focus();
         }
-        e.preventDefault();
-        return false;
-      }
-      if (isV) { pasteClipboard(); e.preventDefault(); return false; }
-      return true;
+      });
     });
 
     // Interactive input → host (output terminal is read-only, no onData wiring).
@@ -237,11 +248,9 @@
     // Apply a tab switch requested before init finished (e.g. a command opened
     // the pane to show its Output); otherwise default to the Shell tab.
     if (pendingActivate) {
-      var t = pendingActivate;
+      var request = pendingActivate;
       pendingActivate = null;
-      activate(t);
-    } else {
-      terms.shell.focus();
+      activate(request.target, request.focus);
     }
   }
 
@@ -255,10 +264,12 @@
     pending[target] = [];
   }
 
-  function copySelection() {
-    var t = terms.shell;
-    if (t && t.hasSelection() && navigator.clipboard) {
-      navigator.clipboard.writeText(t.getSelection());
+  function copySelection(term, clearAfterCopy) {
+    if (term.hasSelection() && navigator.clipboard && navigator.clipboard.writeText) {
+      var text = term.getSelection();
+      navigator.clipboard.writeText(text).then(function () {
+        if (clearAfterCopy && term.getSelection() === text) { term.clearSelection(); }
+      }).catch(function () { /* permission denied */ });
     }
   }
 
@@ -315,12 +326,12 @@
     } catch (e) { /* best effort */ }
   }
 
-  function activate(target) {
+  function activate(target, focus) {
     if (target !== "shell" && target !== "output") { return; }
     // Before init builds the terminals, remember the request and apply it once
     // ready (otherwise the tab switch happens against not-yet-opened panes).
     if (!ready) {
-      pendingActivate = target;
+      pendingActivate = { target: target, focus: focus };
       return;
     }
     activeTab = target;
@@ -329,7 +340,7 @@
     document.getElementById("pane-shell").classList.toggle("active", target === "shell");
     document.getElementById("pane-output").classList.toggle("active", target === "output");
     fitOne(target);
-    if (terms[target]) { terms[target].focus(); }
+    if (focus !== false && terms[target]) { terms[target].focus(); }
   }
 
   // Tells the host the Shell tab is in view so it can lazily start the shell
@@ -364,7 +375,8 @@
         case "output": write(target, b64ToBytes(msg.dataB64)); break;
         case "fit": fitOne(activeTab); break;
         case "focus": activate("shell"); break;
-        case "activate": activate(target); break;
+        case "focusActive": if (terms[activeTab]) { terms[activeTab].focus(); } break;
+        case "activate": activate(target, msg.focus); break;
         case "reset":
           // Shell torn down (pane closed). Clear it and re-fit; the resulting
           // onResize tells the host to spawn a fresh PTY on next open. Tab

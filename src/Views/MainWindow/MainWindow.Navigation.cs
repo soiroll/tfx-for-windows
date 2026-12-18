@@ -327,7 +327,8 @@ public partial class MainWindow
         {
             // A retry must not reclaim focus after the user enters the terminal
             // or moves to a different listing item.
-            if (!IsFocusInTerminal() && ReferenceEquals(ActiveListingSelectedItem(), item))
+            if (!IsFocusInTerminal() && IsFocusInActiveListing()
+                && ReferenceEquals(ActiveListingSelectedItem(), item))
             {
                 FocusSelectedListingItemNow(grid, iconView, item);
             }

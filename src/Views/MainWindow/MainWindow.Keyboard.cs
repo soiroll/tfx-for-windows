@@ -108,7 +108,7 @@ public partial class MainWindow
         {
             if (IsShortcut("toggleTerminal", e))
             {
-                ToggleTerminalPane();
+                if (!e.IsRepeat) ToggleTerminalPane();
                 e.Handled = true;
             }
             else if (IsShortcut("focusFilePane", e))
@@ -306,7 +306,7 @@ public partial class MainWindow
         }
         else if (IsShortcut("toggleTerminal", e))
         {
-            ToggleTerminalPane();
+            if (!e.IsRepeat) ToggleTerminalPane();
             e.Handled = true;
         }
         else if (IsShortcut("quit", e))

@@ -141,9 +141,11 @@ public partial class MainWindow
             TerminalRow.Height = new GridLength(h >= 80 ? h : 220, GridUnitType.Pixel);
             TerminalSplitter.Visibility = Visibility.Visible;
             TerminalHost.Visibility = Visibility.Visible;
+            var openingFocus = Keyboard.FocusedElement;
             _ = EnsureTerminalStartedAsync();
             Dispatcher.BeginInvoke(() =>
             {
+                if (!_terminalPaneOpen) return;
                 // Re-opening: when the session is still alive, just re-fit to the
                 // restored pane size — this keeps the scrollback and resumes the
                 // same shell. Only when there is no session (first open, or after
@@ -155,17 +157,18 @@ public partial class MainWindow
                         ? new { type = "reset" }
                         : new { type = "fit" });
                 }
+                // The user may have returned to the file list before this callback.
+                if (!IsFocusInTerminal() && Keyboard.FocusedElement != openingFocus) return;
                 Terminal.Focus();
                 // When the pane was opened to run a command in the Output tab,
                 // don't steal focus back to the Shell tab.
-                if (!_suppressShellActivate)
-                {
-                    PostToTerminal(new { type = "focus" });
-                }
+                PostToTerminal(new { type = _suppressShellActivate ? "focusActive" : "focus" });
             }, DispatcherPriority.Input);
         }
         else
         {
+            var restoreFileFocus = IsFocusInTerminal() ||
+                IsInside(Keyboard.FocusedElement as DependencyObject, TerminalHost);
             _terminalPaneOpen = false;
             // Remember the current (possibly user-dragged) height before collapsing
             // so reopening restores that size instead of the default.
@@ -176,6 +179,7 @@ public partial class MainWindow
             TerminalSplitter.Visibility = Visibility.Collapsed;
             TerminalHost.Visibility = Visibility.Collapsed;
             TerminalRow.Height = new GridLength(0);
+            if (restoreFileFocus) FocusActiveFilePane();
             // Closing only HIDES the pane — the shell session keeps running so the
             // next open resumes it (the WebView2 page and xterm buffer stay alive).
             // The session is torn down only when the shell itself exits (the user
@@ -387,12 +391,13 @@ public partial class MainWindow
             case "ready":
                 // Don't force the Shell tab when the pane was opened to show a
                 // command's Output (the page applies its own pendingActivate).
-                if (!_suppressShellActivate)
+                if (_terminalPaneOpen && IsFocusInTerminal())
                 {
-                    PostToTerminal(new { type = "focus" });
+                    PostToTerminal(new { type = _suppressShellActivate ? "focusActive" : "focus" });
                 }
                 break;
             case "shellActivated":
+                if (!_terminalPaneOpen) break;
                 // The user clicked the Shell tab. Start the shell lazily if it
                 // isn't running yet (the pane may have opened only for Output) and
                 // stop suppressing Shell-tab focus.
@@ -405,7 +410,16 @@ public partial class MainWindow
             case "focusFiles":
                 // The user pressed the focusFilePane shortcut inside the terminal.
                 // Move focus out of the WebView and back to the active file list.
-                Dispatcher.BeginInvoke(FocusActiveFilePane, DispatcherPriority.Input);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_terminalPaneOpen && IsFocusInTerminal()) FocusActiveFilePane();
+                }, DispatcherPriority.Input);
+                break;
+            case "toggleTerminal":
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (_terminalPaneOpen && IsFocusInTerminal()) ToggleTerminalPane();
+                }, DispatcherPriority.Input);
                 break;
             case "error":
                 SetStatus(Loc.F("Terminal failed to start: {0}", msg.message ?? "script error"));
@@ -466,21 +480,17 @@ public partial class MainWindow
             scrollback = 5000,
             // Transparent unless the user set an explicit background color.
             allowTransparency = !_config.Terminal.Colors.ContainsKey("background"),
-            // The shell intercepts this combo and asks the host to focus the
-            // file list (config.toml [shortcuts] focusFilePane).
-            focusFilesKey = BuildFocusFilesKeySpec(),
+            // Both xterm tabs handle these host shortcuts.
+            focusFilesKey = BuildTerminalKeySpec("focusFilePane"),
+            toggleTerminalKey = BuildTerminalKeySpec("toggleTerminal"),
             theme
         };
     }
 
-    /// <summary>
-    /// Translates the <c>focusFilePane</c> shortcut into a small {ctrl,shift,alt,key}
-    /// object the xterm page can match against a browser KeyboardEvent. Returns null
-    /// if the shortcut is unset, so the page leaves the key alone.
-    /// </summary>
-    private object? BuildFocusFilesKeySpec()
+    /// <summary>Translates a configured shortcut into its Windows virtual key and modifiers.</summary>
+    private object? BuildTerminalKeySpec(string action)
     {
-        if (!_shortcuts.TryGetValue("focusFilePane", out var sc))
+        if (!_shortcuts.TryGetValue(action, out var sc))
         {
             return null;
         }
@@ -489,33 +499,7 @@ public partial class MainWindow
             ctrl = sc.Modifiers.HasFlag(ModifierKeys.Control),
             shift = sc.Modifiers.HasFlag(ModifierKeys.Shift),
             alt = sc.Modifiers.HasFlag(ModifierKeys.Alt),
-            key = JsKeyName(sc.Key)
-        };
-    }
-
-    /// <summary>Maps a WPF <see cref="Key"/> to the browser KeyboardEvent.key value.</summary>
-    private static string JsKeyName(Key key)
-    {
-        if (key >= Key.D0 && key <= Key.D9)
-        {
-            return ((char)('0' + (key - Key.D0))).ToString();
-        }
-        if (key >= Key.NumPad0 && key <= Key.NumPad9)
-        {
-            return ((char)('0' + (key - Key.NumPad0))).ToString();
-        }
-        if (key >= Key.A && key <= Key.Z)
-        {
-            return key.ToString().ToLowerInvariant();
-        }
-        return key switch
-        {
-            Key.OemPeriod => ".",
-            Key.OemComma => ",",
-            Key.OemQuestion => "/",
-            Key.OemMinus => "-",
-            Key.Escape => "escape",
-            _ => key.ToString().ToLowerInvariant()
+            keyCode = KeyInterop.VirtualKeyFromKey(sc.Key)
         };
     }
 
@@ -1390,7 +1374,7 @@ public partial class MainWindow
         // "ready" focus message can't pull focus back to the Shell tab. It is
         // cleared on the next user-driven open (ToggleTerminalPane) or when the
         // user clicks the Shell tab.
-        PostToTerminal(new { type = "activate", target = "output" });
+        PostToTerminal(new { type = "activate", target = "output", focus = _terminalPaneOpen && IsFocusInTerminal() });
 
         // Header line so successive runs are distinguishable in the Output tab.
         WriteOutputTab($"[90m$ {command.Name}[0m");
