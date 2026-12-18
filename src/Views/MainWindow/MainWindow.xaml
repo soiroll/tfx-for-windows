@@ -536,7 +536,8 @@
                         <TextBlock x:Name="PreviewHeader" Foreground="{DynamicResource TfxMuted}" VerticalAlignment="Center" />
                     </DockPanel>
                     <Grid>
-                        <ScrollViewer x:Name="PreviewScroll">
+                        <ScrollViewer x:Name="PreviewScroll" Focusable="True" Background="Transparent"
+                                      PreviewMouseLeftButtonDown="PreviewScroll_PreviewMouseLeftButtonDown">
                             <StackPanel Margin="10,0,10,10">
                                 <TextBlock x:Name="InfoPreview" Foreground="{DynamicResource TfxForeground}" TextWrapping="Wrap" />
                                 <Image x:Name="ImagePreview" Stretch="Uniform" Visibility="Collapsed" Margin="0,8,0,0"

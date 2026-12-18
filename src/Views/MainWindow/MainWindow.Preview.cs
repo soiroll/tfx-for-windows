@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Markdig;
@@ -13,6 +15,57 @@ namespace Tfx;
 
 public partial class MainWindow
 {
+    private static bool IsPreviewBoundaryKey(KeyEventArgs e) =>
+        Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.Home or Key.End;
+
+    private bool IsFocusInNativePreview() =>
+        (HtmlPreview.IsVisible && (((IKeyboardInputSink)HtmlPreview).HasFocusWithin() || HtmlPreview.IsKeyboardFocusWithin))
+        || (CsvPreview.IsVisible && CsvPreview.IsKeyboardFocusWithin);
+
+    private bool HandlePreviewBoundaryKey(KeyEventArgs e)
+    {
+        if (!IsPreviewBoundaryKey(e))
+            return false;
+
+        var toEnd = e.Key == Key.End;
+        if (PreviewScroll.IsVisible && PreviewScroll.IsKeyboardFocusWithin)
+        {
+            ScrollPreviewBoundary(PreviewScroll, TextPreview, toEnd);
+            return true;
+        }
+
+        // Space preview initially leaves keyboard focus on the listing.
+        if (IsQuickPreviewOpen && QuickPreviewScroll.IsVisible
+            && (IsFocusInActiveListing() || QuickPreviewOverlay.IsKeyboardFocusWithin))
+        {
+            ScrollPreviewBoundary(QuickPreviewScroll, QuickPreviewText, toEnd);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void ScrollPreviewBoundary(ScrollViewer scroll, TextBox text, bool toEnd)
+    {
+        // Move the caret as usual when selecting preview text, then scroll the
+        // outer viewer which owns the actual document's vertical offset.
+        if (text.IsKeyboardFocusWithin)
+            text.Select(toEnd ? text.Text.Length : 0, 0);
+
+        if (toEnd)
+            scroll.ScrollToBottom();
+        else
+            scroll.ScrollToTop();
+    }
+
+    private void PreviewScroll_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Clicking metadata, an image, or empty space must also establish
+        // preview focus. A TextBox still handles its own click and selection.
+        if (!PreviewScroll.IsKeyboardFocusWithin)
+            PreviewScroll.Focus();
+    }
+
     // DisableHtml(): strip raw HTML / inline scripts / event-handler attributes from
     // Markdown. Without it a malicious .md could drop a <script> or an
     // <img onerror=...> that the rendered WebView2 would execute. We still allow

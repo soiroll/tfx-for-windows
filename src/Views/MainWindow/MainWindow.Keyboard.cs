@@ -122,6 +122,11 @@ public partial class MainWindow
             return;
         }
 
+        if (IsPreviewBoundaryKey(e) && IsFocusInNativePreview())
+        {
+            return;
+        }
+
         // User-defined command shortcuts take precedence so they can be bound
         // freely. Only fire when the current context matches the command's
         // filters (same check as the context menu).
@@ -387,8 +392,21 @@ public partial class MainWindow
             return;
         }
 
+        // WebView2 and the CSV grid have their own document navigation. In
+        // particular, native WebView2 focus can outlive WPF's listing focus.
+        if (IsPreviewBoundaryKey(e) && IsFocusInNativePreview())
+        {
+            return;
+        }
+
         var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var inTextBox = Keyboard.FocusedElement is TextBox;
+
+        if (HandlePreviewBoundaryKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (HandleQuickPreviewKey(e, inTextBox))
         {
