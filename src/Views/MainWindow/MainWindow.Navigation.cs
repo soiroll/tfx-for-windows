@@ -132,7 +132,10 @@ public partial class MainWindow
                 {
                     grid.SelectedIndex = 0;
                 }
-                FocusPane(Pane.Left);
+                if (!IsFocusInTerminal())
+                {
+                    FocusPane(Pane.Left);
+                }
             }
 
             UpdateStatus();
@@ -241,7 +244,10 @@ public partial class MainWindow
             }
             else
             {
-                FocusSelectedListingItem(grid, iconView, item);
+                if (!IsFocusInTerminal())
+                {
+                    FocusSelectedListingItem(grid, iconView, item);
+                }
                 SchedulePreviewUpdate(item);
             }
         }
@@ -317,7 +323,15 @@ public partial class MainWindow
 
     private void QueueSelectedListingItemFocus(DataGrid grid, ListBox iconView, FileItem item, DispatcherPriority priority)
     {
-        Dispatcher.BeginInvoke(() => FocusSelectedListingItemNow(grid, iconView, item), priority);
+        Dispatcher.BeginInvoke(() =>
+        {
+            // A retry must not reclaim focus after the user enters the terminal
+            // or moves to a different listing item.
+            if (!IsFocusInTerminal() && ReferenceEquals(ActiveListingSelectedItem(), item))
+            {
+                FocusSelectedListingItemNow(grid, iconView, item);
+            }
+        }, priority);
     }
 
     private void FocusSelectedListingItemNow(DataGrid grid, ListBox iconView, FileItem item)

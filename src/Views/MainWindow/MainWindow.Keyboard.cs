@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 
 namespace Tfx;
@@ -59,14 +60,20 @@ public partial class MainWindow
     /// <summary>
     /// True while keyboard focus is inside the built-in terminal pane. The
     /// terminal owns all keystrokes (they're written to the shell), so the
-    /// window-level shortcut handlers must not intercept anything — except the
-    /// terminal-toggle shortcut itself, which still needs to close the pane.
+    /// window-level shortcut handlers must not intercept anything except the
+    /// terminal toggle and the shortcut that returns focus to the file list.
     /// </summary>
     private bool IsFocusInTerminal()
     {
         var focused = Keyboard.FocusedElement as DependencyObject;
-        return IsInside(focused, Terminal);
+        // WebView2 hosts a native child HWND, so WPF keyboard focus alone can
+        // miss focus in the terminal (including forwarded accelerator events).
+        return TerminalHost?.Visibility == Visibility.Visible
+            && (((IKeyboardInputSink)Terminal).HasFocusWithin() || IsInside(focused, Terminal));
     }
+
+    private bool IsTerminalKeyEvent(KeyEventArgs e) => IsFocusInTerminal()
+        || (TerminalHost?.Visibility == Visibility.Visible && IsInside(e.OriginalSource as DependencyObject, Terminal));
 
     /// <summary>
     /// Runs the first user-defined command whose shortcut matches and whose
@@ -97,7 +104,7 @@ public partial class MainWindow
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
-        if (IsFocusInTerminal())
+        if (IsTerminalKeyEvent(e))
         {
             if (IsShortcut("toggleTerminal", e))
             {
@@ -375,7 +382,7 @@ public partial class MainWindow
         // When the terminal has focus it consumes every key itself (forwarded
         // to the shell). Don't let the window-level navigation / selection
         // shortcuts steal Enter, arrows, Tab, etc.
-        if (IsFocusInTerminal())
+        if (IsTerminalKeyEvent(e))
         {
             return;
         }
