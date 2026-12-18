@@ -29,6 +29,9 @@ public partial class MainWindow
     // must press the "Load images" button again for each preview, even when
     // re-selecting the same file.
     private bool _allowExternalImagesOnce;
+    private readonly PreviewNavigation _previewNavigation = new();
+    private string? _renderedPreviewSource;
+    private bool _pendingExternalImages;
     private Task<bool>? _webViewInitTask;
     private DispatcherTimer? _previewDebounceTimer;
     private IReadOnlyList<FileItem> _pendingPreviewSelection = Array.Empty<FileItem>();
@@ -73,7 +76,7 @@ public partial class MainWindow
         // Reset it here and hide the button; ShowRenderedAsync re-shows the
         // button when it renders HTML-like content. The only way it's on for
         // this render is the one-shot signal from LoadImages_Click.
-        _allowExternalImagesOnce = _renderWithExternalImagesNext;
+        var allowExternalImages = _renderWithExternalImagesNext;
         _renderWithExternalImagesNext = false;
         LoadImagesButton.Visibility = Visibility.Collapsed;
         ImagePreview.Visibility = Visibility.Collapsed;
@@ -139,7 +142,7 @@ public partial class MainWindow
                 var extension = Path.GetExtension(path).ToLowerInvariant();
                 if (_settings.RenderMarkdownHtml && IsRenderable(extension))
                 {
-                    await ShowRenderedAsync(path, extension, preview.Text ?? "", token);
+                    await ShowRenderedAsync(path, extension, preview.Text ?? "", allowExternalImages, token);
                 }
                 else
                 {
@@ -217,7 +220,7 @@ public partial class MainWindow
         RenderedToggle.IsChecked = _settings.RenderMarkdownHtml;
     }
 
-    private async Task ShowRenderedAsync(string path, string extension, string text, CancellationToken token)
+    private async Task ShowRenderedAsync(string path, string extension, string text, bool allowExternalImages, CancellationToken token)
     {
         if (IsCsvLike(extension))
         {
@@ -265,20 +268,20 @@ public partial class MainWindow
         try
         {
             var baseDir = Path.GetDirectoryName(path) ?? "";
+            string fullHtml;
             if (extension == ".md")
             {
-                string fullHtml;
                 var css = BuildMarkdownCss();
                 try
                 {
                     fullHtml = await Task.Run(() =>
                     {
                         var bodyHtml = Markdown.ToHtml(text, MarkdownPipeline);
-                        if (_allowExternalImagesOnce)
+                        if (allowExternalImages)
                         {
                             bodyHtml = EmbedLocalImages(bodyHtml, baseDir);
                         }
-                        return BuildMarkdownDocument(bodyHtml, css);
+                        return BuildMarkdownDocument(bodyHtml, css, allowExternalImages);
                     }, token);
                 }
                 catch (OperationCanceledException)
@@ -289,7 +292,6 @@ public partial class MainWindow
                 {
                     return;
                 }
-                HtmlPreview.NavigateToString(fullHtml);
             }
             else
             {
@@ -302,7 +304,7 @@ public partial class MainWindow
                 // us (trusted C# code) rather than by relaxing the CSP to allow
                 // file: — the WebView itself never gets file:// access.
                 var htmlSource = text;
-                if (_allowExternalImagesOnce)
+                if (allowExternalImages)
                 {
                     try
                     {
@@ -317,21 +319,32 @@ public partial class MainWindow
                         return;
                     }
                 }
-                HtmlPreview.NavigateToString(BuildHtmlPreviewDocument(htmlSource));
+                fullHtml = BuildHtmlPreviewDocument(htmlSource, allowExternalImages);
             }
             PreviewScroll.Visibility = Visibility.Collapsed;
             HtmlPreview.Visibility = Visibility.Visible;
+            NavigatePreview(fullHtml, text, allowExternalImages);
             // Offer the one-shot "load external images" button. When the images
             // are already loaded (button pressed) keep it hidden.
-            LoadImagesButton.Visibility = _allowExternalImagesOnce
+            LoadImagesButton.Visibility = allowExternalImages
                 ? Visibility.Collapsed
                 : Visibility.Visible;
+
+            // If the runtime never starts the exact authorized navigation,
+            // avoid leaving an empty preview visible indefinitely.
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            if (!token.IsCancellationRequested && _renderedPreviewSource is not null
+                && _previewNavigation.IsWaitingForStart)
+            {
+                ShowRenderedNavigationError(text);
+            }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            TextPreview.Text = text;
-            TextPreview.Visibility = Visibility.Visible;
-            InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+            if (!token.IsCancellationRequested)
+            {
+                ShowRenderedNavigationError(text);
+            }
         }
     }
 
@@ -440,10 +453,29 @@ public partial class MainWindow
                 cw2.Settings.IsBuiltInErrorPageEnabled = false;
                 cw2.Settings.IsGeneralAutofillEnabled = false;
                 cw2.Settings.IsPasswordAutosaveEnabled = false;
-                // NavigateToString uses about:blank. Documents must never turn
-                // the preview into a browser, including via meta refresh.
+                // Only the exact, single-use document URI generated by the host
+                // may navigate. A document cannot open a URL or refresh itself.
                 cw2.NavigationStarting += (_, e) =>
-                    e.Cancel = !string.Equals(e.Uri, "about:blank", StringComparison.OrdinalIgnoreCase);
+                {
+                    e.Cancel = !_previewNavigation.TryStart(e.Uri, e.NavigationId, e.IsRedirected, e.IsUserInitiated);
+                    if (!e.Cancel)
+                    {
+                        _allowExternalImagesOnce = _pendingExternalImages;
+                    }
+                };
+                cw2.NavigationCompleted += (_, e) =>
+                {
+                    if (!_previewNavigation.TryComplete(e.NavigationId))
+                    {
+                        return;
+                    }
+                    var source = _renderedPreviewSource;
+                    _renderedPreviewSource = null;
+                    if (!e.IsSuccess && source is not null)
+                    {
+                        ShowRenderedNavigationError(source, e.WebErrorStatus.ToString());
+                    }
+                };
                 cw2.FrameNavigationStarting += (_, e) => e.Cancel = true;
                 cw2.NewWindowRequested += (_, e) => e.Handled = true;
                 cw2.DownloadStarting += (_, e) => e.Cancel = true;
@@ -479,19 +511,58 @@ public partial class MainWindow
         var wasVisible = HtmlPreview.Visibility == Visibility.Visible;
         HtmlPreview.Visibility = Visibility.Collapsed;
         PreviewScroll.Visibility = Visibility.Visible;
-        // Only churn WebView2 when it was actually showing something; navigating
-        // to about:blank on every selection change otherwise floods the WebView2
-        // navigation queue.
+        _previewNavigation.Reset();
+        _renderedPreviewSource = null;
+        _pendingExternalImages = false;
+        _allowExternalImagesOnce = false;
+        // Only clear WebView2 when it was actually showing something, to avoid
+        // flooding the navigation queue on selection changes.
         if (wasVisible && HtmlPreview.CoreWebView2 != null)
         {
             try
             {
                 var inputColor = CssColor("TfxInput");
-                HtmlPreview.CoreWebView2.NavigateToString($"<html><body style='background:{inputColor};'></body></html>");
+                NavigatePreview($"<html><body style='background:{inputColor};'></body></html>", null, false);
             }
             catch
             {
             }
+        }
+    }
+
+    private void NavigatePreview(string html, string? source, bool allowExternalImages)
+    {
+        var uri = _previewNavigation.Prepare(html);
+        if (uri is null)
+        {
+            throw new InvalidOperationException("The rendered preview exceeds the navigation size limit.");
+        }
+        _renderedPreviewSource = source;
+        _pendingExternalImages = allowExternalImages;
+        try
+        {
+            HtmlPreview.CoreWebView2.Navigate(uri);
+        }
+        catch
+        {
+            _previewNavigation.Reset();
+            _renderedPreviewSource = null;
+            _pendingExternalImages = false;
+            _allowExternalImagesOnce = false;
+            throw;
+        }
+    }
+
+    private void ShowRenderedNavigationError(string source, string? status = null)
+    {
+        HideHtmlPreview();
+        LoadImagesButton.Visibility = Visibility.Collapsed;
+        TextPreview.Text = source;
+        TextPreview.Visibility = Visibility.Visible;
+        InfoPreview.Text += $"\n{Loc.T("Rendered preview unavailable. Showing source instead.")}";
+        if (status is not null)
+        {
+            InfoPreview.Text += $" ({status})";
         }
     }
 
@@ -513,14 +584,14 @@ img { max-width:100%; }
 """;
     }
 
-    private string BuildMarkdownDocument(string bodyHtml, string css)
+    private string BuildMarkdownDocument(string bodyHtml, string css, bool allowExternalImages)
     {
         // Defense-in-depth CSP: even though DisableHtml() strips inline scripts
         // and `javascript:` URLs at the Markdig level, set a strict policy in
         // case some future pipeline change re-enables raw HTML. Allows our own
         // inline <style> block but forbids scripts entirely and blocks all
         // network fetches (so a leak-via-image / fetch is impossible).
-        var csp = $"default-src 'none'; {ImgSrcDirective()} style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
+        var csp = $"default-src 'none'; {ImgSrcDirective(allowExternalImages)} style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
         return $"<!doctype html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"{csp}\"><style>{css}</style></head><body>{bodyHtml}</body></html>";
     }
 
@@ -531,13 +602,13 @@ img { max-width:100%; }
     /// ever reaches the WebView; <c>https:</c> is added on top only when the user
     /// pressed "Load images" for the current render (never remembered).
     /// </summary>
-    private string ImgSrcDirective() =>
-        _allowExternalImagesOnce ? "img-src data: https:;" : "img-src data:;";
+    private static string ImgSrcDirective(bool allowExternalImages) =>
+        allowExternalImages ? "img-src data: https:;" : "img-src data:;";
 
     private static readonly Regex ImgSrcRegex =
         new("""(<img\b[^>]*?\bsrc\s*=\s*)("([^"]*)"|'([^']*)')""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    // Leave room for the document wrapper in NavigateToString's 2 MB limit.
+    // Leave room for the document wrapper and encoded navigation URI.
     private const int MaxPreviewHtmlChars = 1_000_000;
     private const int PreviewWrapperAllowance = 32 * 1024;
 
@@ -694,9 +765,9 @@ img { max-width:100%; }
     /// the settings level (see <see cref="InitWebViewAsync"/>), so this is a
     /// belt-and-braces measure for the rendered view.
     /// </summary>
-    private string BuildHtmlPreviewDocument(string htmlSource)
+    private string BuildHtmlPreviewDocument(string htmlSource, bool allowExternalImages)
     {
-        var csp = $"default-src 'none'; {ImgSrcDirective()} style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
+        var csp = $"default-src 'none'; {ImgSrcDirective(allowExternalImages)} style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
         // Wrap the original document inside our shell — the CSP <meta> in the
         // head we control wins because it appears first.
         return $"<!doctype html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"{csp}\"></head><body>{htmlSource}</body></html>";
@@ -790,9 +861,7 @@ img { max-width:100%; }
         {
             return;
         }
-        // Re-run the preview pipeline (resets the flag), then turn it on and
-        // re-render this item. A direct flag set + re-render is enough because
-        // UpdatePreview reads _allowExternalImagesOnce when it builds the CSP.
+        // Re-run the preview pipeline with consent captured for this render.
         _renderWithExternalImagesNext = true;
         UpdatePreview(new[] { _previewItem });
     }

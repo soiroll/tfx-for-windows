@@ -200,6 +200,7 @@ internal static class Loc
         ["Created: {0}"] = "作成日時: {0}",
         ["Owner: {0}"] = "所有者: {0}",
         ["Attributes: {0}"] = "属性: {0}",
+        ["Rendered preview unavailable. Showing source instead."] = "レンダリング表示ができないため、ソースを表示します。",
         ["Preview error: {0}"] = "プレビュー エラー: {0}",
         ["PDF preview is unavailable: {0}"] = "PDF プレビューを表示できません: {0}",
         ["PDF preview is disabled in settings."] = "PDF プレビューは設定で無効化されています。",
