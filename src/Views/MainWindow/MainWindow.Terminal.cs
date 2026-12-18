@@ -593,20 +593,7 @@ public partial class MainWindow
         var cwd = ResolveTerminalCwd();
         var commandLine = ResolveTerminalShell();
         var dropShell = ShellPath.ForExecutable(CommandRunner.SplitCommandLine(commandLine).Executable);
-        var wslDrop = WslPathDrop.Parse(commandLine, WslPathDropRunner.SystemWsl);
-        if (wslDrop is not null)
-        {
-            // Use the same system executable and launch options for the session
-            // and the path helper, independently of PATH and the working directory.
-            var args = wslDrop.SessionArguments().ToList();
-            if (wslDrop.WorkingDirectory is not null)
-            {
-                args.Add("--cd");
-                args.Add(wslDrop.WorkingDirectory);
-            }
-            commandLine = string.Join(" ", args.Prepend(WslPathDropRunner.SystemWsl)
-                .Select(ShellPath.WindowsArgument));
-        }
+        var wslDrop = WslPathDrop.Parse(commandLine, WslPathDropRunner.SystemWsl, out commandLine);
         _terminalShellKind = wslDrop is null ? DetectShellKind(commandLine) : TerminalShellKind.Bash;
         commandLine = InjectCwdReporting(commandLine, _terminalShellKind);
         try

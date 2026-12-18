@@ -9,23 +9,25 @@ public class WslPathDropTests
     [Fact]
     public void ParsesConfiguredUbuntuWithZshDefault()
     {
-        var session = WslPathDrop.Parse("wsl.exe -d Ubuntu-22.04 --cd /mnt/e/", SystemWsl);
+        var session = WslPathDrop.Parse("wsl.exe -d Ubuntu-22.04 --cd /mnt/e/", SystemWsl, out var launch);
         Assert.NotNull(session);
         Assert.Equal("Ubuntu-22.04", session.Distribution);
         Assert.Null(session.User);
         Assert.Equal("/mnt/e/", session.WorkingDirectory);
+        Assert.Equal("\"" + SystemWsl + "\" -d Ubuntu-22.04 --cd /mnt/e/", launch);
     }
 
     [Fact]
     public void ParsesQuotedExecutableAndOptions()
     {
-        var session = WslPathDrop.Parse(
-            "\"" + SystemWsl + "\" --distribution \"My Ubuntu\" --user alice --cd \"/home/alice/my dir\"", SystemWsl);
+        var configured = "\"" + SystemWsl + "\" --distribution \"My Ubuntu\" --user alice --cd \"/home/alice/my dir\"";
+        var session = WslPathDrop.Parse(configured, SystemWsl, out var launch);
         Assert.NotNull(session);
         Assert.Equal("My Ubuntu", session.Distribution);
         Assert.Equal("alice", session.User);
         Assert.Equal("/home/alice/my dir", session.WorkingDirectory);
         Assert.Equal(new[] { "--distribution", "My Ubuntu", "--user", "alice" }, session.SessionArguments());
+        Assert.Equal(configured, launch);
     }
 
     [Theory]
@@ -46,7 +48,8 @@ public class WslPathDropTests
     [InlineData("cmd.exe /c wsl.exe -d Ubuntu")]
     public void RejectsUnboundOrAmbiguousLaunches(string commandLine)
     {
-        Assert.Null(WslPathDrop.Parse(commandLine, SystemWsl));
+        Assert.Null(WslPathDrop.Parse(commandLine, SystemWsl, out var launch));
+        Assert.Equal(commandLine, launch);
     }
 
     [Theory]
