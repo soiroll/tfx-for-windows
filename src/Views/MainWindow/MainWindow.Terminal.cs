@@ -16,6 +16,9 @@ public partial class MainWindow
 {
     private ConPty? _terminalPty;
     private PathShell? _terminalDropShell;
+    private WslPathDrop? _terminalWslDrop;
+    private bool _terminalDropPending;
+    private int _terminalDropGeneration;
     private bool _terminalStarted;
     private bool _terminalWebReady;        // xterm page loaded, waiting for init
     private bool _terminalInitSent;        // init message dispatched
@@ -170,6 +173,7 @@ public partial class MainWindow
             var restoreFileFocus = IsFocusInTerminal() ||
                 IsInside(Keyboard.FocusedElement as DependencyObject, TerminalHost);
             _terminalPaneOpen = false;
+            _terminalDropGeneration++;
             // Remember the current (possibly user-dragged) height before collapsing
             // so reopening restores that size instead of the default.
             if (TerminalRow.Height.IsAbsolute && TerminalRow.Height.Value >= 80)
@@ -383,6 +387,7 @@ public partial class MainWindow
                     try
                     {
                         var bytes = Convert.FromBase64String(msg.dataB64);
+                        _terminalDropGeneration++;
                         _terminalPty.WriteBytes(bytes);
                     }
                     catch { }
@@ -588,7 +593,21 @@ public partial class MainWindow
         var cwd = ResolveTerminalCwd();
         var commandLine = ResolveTerminalShell();
         var dropShell = ShellPath.ForExecutable(CommandRunner.SplitCommandLine(commandLine).Executable);
-        _terminalShellKind = DetectShellKind(commandLine);
+        var wslDrop = WslPathDrop.Parse(commandLine, WslPathDropRunner.SystemWsl);
+        if (wslDrop is not null)
+        {
+            // Use the same system executable and launch options for the session
+            // and the path helper, independently of PATH and the working directory.
+            var args = wslDrop.SessionArguments().ToList();
+            if (wslDrop.WorkingDirectory is not null)
+            {
+                args.Add("--cd");
+                args.Add(wslDrop.WorkingDirectory);
+            }
+            commandLine = string.Join(" ", args.Prepend(WslPathDropRunner.SystemWsl)
+                .Select(ShellPath.WindowsArgument));
+        }
+        _terminalShellKind = wslDrop is null ? DetectShellKind(commandLine) : TerminalShellKind.Bash;
         commandLine = InjectCwdReporting(commandLine, _terminalShellKind);
         try
         {
@@ -597,6 +616,7 @@ public partial class MainWindow
             _terminalPty.Exited += OnTerminalExited;
             _terminalPty.Start(commandLine, cwd, _terminalCols, _terminalRows);
             _terminalDropShell = dropShell;
+            _terminalWslDrop = wslDrop;
         }
         catch (Exception ex)
         {
@@ -604,6 +624,7 @@ public partial class MainWindow
             _terminalPty?.Dispose();
             _terminalPty = null;
             _terminalDropShell = null;
+            _terminalWslDrop = null;
         }
     }
 
@@ -685,6 +706,7 @@ public partial class MainWindow
         BeginCwdSync();
         try
         {
+            _terminalDropGeneration++;
             pty.WriteBytes(Encoding.UTF8.GetBytes(command + "\r"));
         }
         catch
@@ -1217,6 +1239,8 @@ public partial class MainWindow
         // reopening only for command Output doesn't resurrect a shell).
         _shellRequested = false;
         _terminalDropShell = null;
+        _terminalWslDrop = null;
+        _terminalDropGeneration++;
         // Drop the tracked cwd so a fresh shell starts without a stale value.
         _terminalFilter.ClearDirectory();
         if (_terminalPty is not null)
@@ -1265,6 +1289,7 @@ public partial class MainWindow
 
     private void SendTerminalControl(byte controlByte)
     {
+        _terminalDropGeneration++;
         _terminalPty?.WriteBytes([controlByte]);
         Terminal.Focus();
         PostToTerminal(new { type = "focus" });
@@ -1309,33 +1334,84 @@ public partial class MainWindow
     /// prompt as shell literals; multiple paths are separated by spaces.
     /// No command terminator is sent.
     /// </summary>
-    private void Terminal_FileDrop(object sender, DragEventArgs e)
+    private async void Terminal_FileDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
+        e.Effects = DragDropEffects.None;
         TerminalDropOverlay.IsOpen = false;
-        if (_terminalPty is null || !e.Data.GetDataPresent(DataFormats.FileDrop))
-        {
-            return;
-        }
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0)
+        var pty = _terminalPty;
+        if (pty is not { IsRunning: true } || !_terminalPaneOpen ||
+            (e.AllowedEffects & DragDropEffects.Copy) == 0 ||
+            !e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0)
         {
             return;
         }
 
-        try
+        if (_terminalDropPending)
         {
-            var shell = _terminalDropShell
-                ?? throw new ArgumentException("Path drops require PowerShell, cmd, or Bash configured directly.");
-            var text = string.Join(" ", paths.Select(path => ShellPath.Literal(path, shell))) + " ";
-            _terminalPty.Write(text);
-        }
-        catch (ArgumentException ex)
-        {
-            SetStatus(ex.Message);
+            SetStatus(Loc.T("A terminal path drop is already in progress."));
             return;
         }
-        Terminal.Focus();
-        PostToTerminal(new { type = "focus" });
+
+        if (_terminalWslDrop is not { } wsl)
+        {
+            try
+            {
+                var shell = _terminalDropShell
+                    ?? throw new ArgumentException("Path drops require PowerShell, cmd, Bash, or WSL with an explicit distribution configured directly.");
+                var text = string.Join(" ", paths.Select(path => ShellPath.Literal(path, shell))) + " ";
+                pty.Write(text);
+                e.Effects = DragDropEffects.Copy;
+                Terminal.Focus();
+                PostToTerminal(new { type = "focus" });
+            }
+            catch (ArgumentException ex)
+            {
+                SetStatus(Loc.T(ex.Message));
+            }
+            return;
+        }
+
+        if (paths.Any(path => !WslPathDrop.IsDrivePath(path)))
+        {
+            SetStatus(Loc.T("WSL path drops require absolute Windows drive paths."));
+            return;
+        }
+
+        // OLE returns as soon as the handler yields. Complete its effect and
+        // focus changes synchronously; only insert text after the helper returns.
+        e.Effects = DragDropEffects.Copy;
+        var generation = _terminalDropGeneration;
+        _terminalDropPending = true;
+        try
+        {
+            Terminal.Focus();
+            PostToTerminal(new { type = "focus" });
+            var text = await Task.Run(() => WslPathDropRunner.TranslateAsync(wsl, paths));
+            if (!ReferenceEquals(pty, _terminalPty) || !_terminalPaneOpen || !pty.IsRunning)
+                return;
+            if (generation != _terminalDropGeneration)
+            {
+                SetStatus(Loc.T("Terminal path drop canceled because the terminal changed."));
+                return;
+            }
+            pty.Write(text);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or IOException or OperationCanceledException
+            or UnauthorizedAccessException)
+        {
+            if (ReferenceEquals(pty, _terminalPty) && _terminalPaneOpen)
+                SetStatus(Loc.T(generation != _terminalDropGeneration
+                    ? "Terminal path drop canceled because the terminal changed."
+                    : ex is ArgumentException and not DecoderFallbackException
+                        ? ex.Message : "Could not translate paths in WSL."));
+        }
+        finally
+        {
+            _terminalDropPending = false;
+        }
     }
 
     /// <summary>

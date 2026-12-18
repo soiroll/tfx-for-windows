@@ -433,6 +433,8 @@ If `background` is **omitted**, the terminal surface is transparent and follows 
 
 Drop files or folders onto an empty prompt in the built-in PowerShell, cmd, or Bash/sh terminal. tfx inserts the paths using the startup shell's quoting rules. The drop leaves the input ready for you to review and submit.
 
+For WSL, configure a direct launch with an explicit distribution, for example `shell = "wsl.exe -d Ubuntu-22.04 --cd /mnt/e/"`. The distribution account’s default shell must be Bash, sh or Zsh. An optional `-u` / `--user` is supported. tfx uses WSL’s own path conversion for absolute Windows drive paths, including custom mount locations. UNC paths (including WSL network paths), wrapper commands, and explicit shell commands are unsupported for WSL path drops.
+
 #### Built-in terminal operations
 
 - **Focus** — click either the file list or the terminal to direct keyboard input there. From either Shell or Output, use `focusFilePane` (default `Ctrl+1`) to return to the file list. Arrow keys and other terminal keys are handled by the focused terminal.
