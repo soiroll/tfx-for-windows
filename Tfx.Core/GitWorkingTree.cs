@@ -4,6 +4,9 @@ public static class GitWorkingTree
 {
     public static string? NormalizeRoot(string path)
     {
+        if (WslGitPath.IsWslPath(path))
+            return WslGitPath.Parse(path)?.CanonicalPath;
+
         try
         {
             return Path.IsPathFullyQualified(path)
@@ -18,7 +21,9 @@ public static class GitWorkingTree
 
     public static string? FindRoot(string? path)
     {
-        if (string.IsNullOrEmpty(path) || ArchivePath.Contains(path) || NormalizeRoot(path) is not { } fullPath)
+        if (string.IsNullOrEmpty(path) || ArchivePath.Contains(path) ||
+            (!OperatingSystem.IsWindows() && WslGitPath.IsWslPath(path)) ||
+            NormalizeRoot(path) is not { } fullPath)
         {
             return null;
         }

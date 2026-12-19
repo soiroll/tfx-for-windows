@@ -1,9 +1,60 @@
+using System.Linq;
 using Xunit;
 
 namespace Tfx.Tests;
 
 public class GitStatusParserTests
 {
+    [Fact]
+    public void ParseNul_PreservesLiteralPathsAndCaseSensitiveDirectoryBadges()
+    {
+        var output = "# branch.head main\0? src/name\twith\nnewline\0" +
+            "1 .M N... 100644 100644 100644 a b SRC/\"name\"\0" +
+            "? src/other\0? src/Other\0? docs/\0";
+        var status = Assert.IsType<GitWorkingCopyStatus>(GitStatusParser.ParseNul(@"\\wsl$\Ubuntu\repo", output));
+        Assert.Equal("main", status.Branch);
+        Assert.Equal(5, status.Files.Count);
+        Assert.Equal(GitFileStatus.Untracked, status.Files["src/name\twith\nnewline"]);
+        Assert.Equal(GitFileStatus.Modified, status.Files["SRC/\"name\""]);
+        Assert.Equal("?", status.DirectoryBadges["src"]);
+        Assert.Equal("M", status.DirectoryBadges["SRC"]);
+        Assert.Equal("?", status.DirectoryBadges["docs"]);
+    }
+
+    [Fact]
+    public void ParseNul_RenameConsumesOriginalPathEvenWhenItLooksLikeARecord()
+    {
+        var output = "2 R. N... 100644 100644 100644 a b R100 new\tname\0? old\0? after\0";
+        var status = Assert.IsType<GitWorkingCopyStatus>(GitStatusParser.ParseNul("/repo", output));
+        Assert.Equal(2, status.Files.Count);
+        Assert.Equal(GitFileStatus.Renamed, status.Files["new\tname"]);
+        Assert.Equal(GitFileStatus.Untracked, status.Files["after"]);
+    }
+
+    [Theory]
+    [InlineData("? complete\0? partial")]
+    [InlineData("2 R. N... 100644 100644 100644 a b R100 new\0")]
+    [InlineData("2 R. N... 100644 100644 100644 a b R100 new\0\0")]
+    [InlineData("1 .M malformed\0")]
+    public void ParseNul_RejectsIncompleteRecords(string output) => Assert.Null(GitStatusParser.ParseNul("/repo", output));
+
+    [Fact]
+    public void ParseNul_RejectsMisleadingBranchAndExcessiveDirectoryPrefixes()
+    {
+        Assert.Null(GitStatusParser.ParseNul("/repo", "# branch.head main\u202eother\0"));
+        var deepPath = string.Concat(Enumerable.Repeat("d/", 2000));
+        var output = string.Concat(Enumerable.Range(0, 10).Select(i => $"? {deepPath}{i}\0"));
+        Assert.Null(GitStatusParser.ParseNul("/repo", output));
+    }
+
+    [Fact]
+    public void ParseNul_DetachedHeadDisplaysShortObjectId()
+    {
+        var output = "# branch.head (detached)\0# branch.oid 1234567890123456789012345678901234567890\0";
+        var status = Assert.IsType<GitWorkingCopyStatus>(GitStatusParser.ParseNul("/repo", output));
+        Assert.Equal("HEAD (1234567)", status.Branch);
+    }
+
     [Fact]
     public void Parse_CrlfAndMixedCaseAncestors_UpgradesUntrackedBadge()
     {

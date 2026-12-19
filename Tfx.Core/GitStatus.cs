@@ -37,7 +37,9 @@ public sealed record GitWorkingCopyStatus(
 
     private Dictionary<string, string> BuildDirectoryBadges()
     {
-        var badges = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var comparer = Files is Dictionary<string, GitFileStatus> files ? files.Comparer :
+            WslGitPath.IsWslPath(Root) ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        var badges = new Dictionary<string, string>(comparer);
         var lookup = badges.GetAlternateLookup<ReadOnlySpan<char>>();
         foreach (var pair in Files)
         {
@@ -70,6 +72,95 @@ public sealed record GitWorkingCopyStatus(
 /// </summary>
 public static class GitStatusParser
 {
+    /// <summary>Parse porcelain v2 with -z. Paths are literal Linux paths.</summary>
+    public static GitWorkingCopyStatus? ParseNul(string root, string output)
+    {
+        var files = new Dictionary<string, GitFileStatus>(StringComparer.Ordinal);
+        string? branch = null;
+        string? oid = null;
+        if (output.Length == 0)
+            return new GitWorkingCopyStatus(root, null, files);
+        if (!output.EndsWith('\0'))
+            return null;
+
+        // Directory badges materialize path prefixes. Bound their worst-case
+        // allocation even when an untrusted Git index contains very deep paths.
+        const int maxPrefixChars = 32 * 1024 * 1024;
+        long prefixChars = 0;
+        var remaining = output.AsSpan();
+        while (!remaining.IsEmpty)
+        {
+            var end = remaining.IndexOf('\0');
+            var line = remaining[..end];
+            remaining = remaining[(end + 1)..];
+            if (line.IsEmpty)
+                return null;
+
+            if (line.StartsWith("# branch.head ", StringComparison.Ordinal))
+            {
+                branch = line["# branch.head ".Length..].ToString();
+                if (branch.Length is 0 or > 4096 || branch.Any(c => char.IsControl(c) ||
+                    char.IsWhiteSpace(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format))
+                    return null;
+                continue;
+            }
+            if (line.StartsWith("# branch.oid ", StringComparison.Ordinal))
+            {
+                oid = line["# branch.oid ".Length..].ToString();
+                continue;
+            }
+            if (line.StartsWith("# ", StringComparison.Ordinal))
+                continue;
+            if (line.Length < 3 || line[1] != ' ')
+                return null;
+
+            string? path;
+            GitFileStatus status;
+            switch (line[0])
+            {
+                case '?':
+                case '!':
+                    path = TakePath(line, after: 2);
+                    status = line[0] == '?' ? GitFileStatus.Untracked : GitFileStatus.Ignored;
+                    break;
+                case 'u':
+                    path = TakePathFromOrdinaryFormat(line, fieldCountBeforePath: 10);
+                    status = GitFileStatus.Conflicted;
+                    break;
+                case '1':
+                case '2':
+                    if (line.Length < 5 || line[4] != ' ' || ExtractXy(line) is not { } xy)
+                        return null;
+                    path = TakePathFromOrdinaryFormat(line, fieldCountBeforePath: line[0] == '1' ? 8 : 9);
+                    status = AggregateXy(xy.X, xy.Y);
+                    if (line[0] == '2')
+                    {
+                        // In -z format the original name is a separate NUL record.
+                        var originalEnd = remaining.IndexOf('\0');
+                        if (originalEnd <= 0)
+                            return null;
+                        remaining = remaining[(originalEnd + 1)..];
+                    }
+                    break;
+                default:
+                    return null;
+            }
+            if (path is null || path.Length > 4096 || files.Count >= 200_000)
+                return null;
+            for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+                prefixChars += slash;
+            if (prefixChars > maxPrefixChars)
+                return null;
+            files[path] = status;
+        }
+
+        if (branch == "(detached)")
+            branch = oid is not null && (oid.Length is 40 or 64) && oid.All(char.IsAsciiHexDigit)
+                ? "HEAD (" + oid[..7] + ")" : null;
+
+        return new GitWorkingCopyStatus(root, branch, files);
+    }
+
     public static GitWorkingCopyStatus Parse(string root, string output)
     {
         var files = new Dictionary<string, GitFileStatus>(StringComparer.OrdinalIgnoreCase);
