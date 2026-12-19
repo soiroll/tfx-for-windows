@@ -42,14 +42,4 @@ public static class GitWorkingTree
         return null;
     }
 
-    public static string? FindTrustedRoot(string? path, IReadOnlySet<string> trustedRoots)
-    {
-        if (trustedRoots.Count == 0)
-        {
-            return null;
-        }
-
-        var root = FindRoot(path);
-        return root is not null && trustedRoots.Contains(root) ? root : null;
-    }
 }

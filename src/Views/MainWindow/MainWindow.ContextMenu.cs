@@ -277,6 +277,26 @@ public partial class MainWindow
         openTerminal.Click += (_, _) => OpenTerminal();
         menu.Items.Add(openTerminal);
 
+        if (!inArchive)
+        {
+            var pane = PaneOf(grid);
+            var approval = FindGitApproval(PathOf(pane), includeBlocked: true);
+            var gitMenu = new MenuItem { Header = Loc.T("Git status") };
+            var gitTrust = new MenuItem { Header = Loc.T("Allow Git status for this session...") };
+            gitTrust.Click += async (_, _) => await ApproveGitStatusAsync(pane, remember: false);
+            gitMenu.Items.Add(gitTrust);
+            var rememberGit = new MenuItem { Header = Loc.T("Remember Git status approval...") };
+            rememberGit.Click += async (_, _) => await ApproveGitStatusAsync(pane, remember: true);
+            gitMenu.Items.Add(rememberGit);
+            if (approval is not null)
+            {
+                var revokeGit = new MenuItem { Header = Loc.T("Revoke Git status approval") };
+                revokeGit.Click += (_, _) => RevokeGitApproval(approval);
+                gitMenu.Items.Add(revokeGit);
+            }
+            menu.Items.Add(gitMenu);
+        }
+
         var toggleTerminalPane = new MenuItem { Header = Loc.T("Toggle terminal pane"), InputGestureText = ShortcutText("toggleTerminal") };
         toggleTerminalPane.Click += (_, _) => ToggleTerminalPane();
         menu.Items.Add(toggleTerminalPane);

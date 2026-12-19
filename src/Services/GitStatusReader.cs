@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using Path = System.IO.Path;
 
@@ -8,96 +9,166 @@ namespace Tfx;
 internal static class GitStatusReader
 {
     private const int MaxStatusChars = 8 * 1024 * 1024;
+    private const long MaxGitExecutableBytes = 128 * 1024 * 1024;
 
-    // Cache the first Git in an absolute PATH directory. Relative PATH entries
-    // can resolve against the folder from which the application was launched.
-    private static string? _resolvedGitPath;
-    private static readonly object GitPathLock = new();
+    internal sealed record ApprovalCandidate(GitTrustSnapshot Snapshot, string Executable);
 
-    private static string? ResolveGitExe()
+    private static string? ResolveGitExe(string? configuredExecutable)
     {
-        lock (GitPathLock)
+        // An explicitly configured absolute executable takes precedence.
+        // Neither PATH nor the browsed folder participates in selection.
+        if (configuredExecutable is not null)
         {
-            if (_resolvedGitPath is not null)
+            var executable = ValidateGitExe(configuredExecutable);
+            if (executable is null)
+                return null;
+            // Git for Windows' cmd/git.exe and bin/git.exe can be wrappers.
+            // Bind approval to the actual implementation when given one of
+            // the usual wrapper paths in a PortableGit installation.
+            var directory = new FileInfo(executable).Directory!;
+            if (directory.Name.Equals("cmd", StringComparison.OrdinalIgnoreCase) ||
+                directory.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) &&
+                !directory.Parent!.Name.Equals("mingw64", StringComparison.OrdinalIgnoreCase))
             {
-                return _resolvedGitPath.Length == 0 ? null : _resolvedGitPath;
+                return ValidateGitExe(Path.Combine(directory.Parent!.FullName, "mingw64", "bin", "git.exe"));
             }
+            return executable;
+        }
+
+        foreach (var folder in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        {
             try
             {
-                var pathVar = Environment.GetEnvironmentVariable("PATH") ?? "";
-                foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+                var programFiles = Environment.GetFolderPath(folder);
+                if (!Path.IsPathFullyQualified(programFiles))
                 {
-                    var directory = dir.Trim().Trim('"');
-                    if (!Path.IsPathFullyQualified(directory))
-                    {
-                        continue;
-                    }
-                    var candidate = Path.Combine(directory, "git.exe");
-                    if (File.Exists(candidate))
-                    {
-                        _resolvedGitPath = candidate;
-                        return candidate;
-                    }
+                    continue;
+                }
+                var candidate = Path.Combine(programFiles, "Git", "mingw64", "bin", "git.exe");
+                if (ValidateGitExe(candidate) is { } executable)
+                {
+                    return executable;
                 }
             }
             catch
             {
             }
-            _resolvedGitPath = "";
+        }
+        return null;
+    }
+
+    private static string? ValidateGitExe(string path)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path))
+                return null;
+            var fullPath = Path.GetFullPath(path);
+            if (fullPath.Length < 3 || !char.IsAsciiLetter(fullPath[0]) ||
+                fullPath[1] != ':' || fullPath[2] != '\\' ||
+                new DriveInfo(fullPath[..3]).DriveType != DriveType.Fixed ||
+                !Path.GetFileName(fullPath).Equals("git.exe", StringComparison.OrdinalIgnoreCase) ||
+                fullPath[3..].Split('\\').Any(part => part.EndsWith('.') || part.EndsWith(' ') || part.Contains(':')))
+                return null;
+
+            var file = new FileInfo(fullPath);
+            var ancestors = new Stack<DirectoryInfo>();
+            for (var directory = file.Directory; directory is not null; directory = directory.Parent)
+                ancestors.Push(directory);
+            if (ancestors.Any(directory =>
+                (directory.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory))
+                return null;
+            return (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) == 0
+                ? fullPath : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                   or NotSupportedException or System.Security.SecurityException)
+        {
             return null;
         }
     }
 
-    public static async Task<GitWorkingCopyStatus?> ReadAsync(
-        string root,
-        IReadOnlySet<string> trustedRoots,
+    public static ApprovalCandidate? CaptureApproval(string? path, string? configuredExecutable)
+    {
+        var repository = GitTrustSnapshot.Capture(path);
+        if (repository is null || ResolveGitExe(configuredExecutable) is not { } executable)
+            return null;
+        try
+        {
+            using var stream = new FileStream(executable, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length is <= 0 or > MaxGitExecutableBytes)
+                return null;
+            var executableHash = Convert.ToHexString(SHA256.HashData(stream));
+            if (ValidateGitExe(executable) != executable)
+                return null;
+            var fields = repository.Fingerprint + "\n" + executable + "\n" + executableHash;
+            var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
+            return new ApprovalCandidate(new GitTrustSnapshot(repository.Root, fingerprint), executable);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                   or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    public static async Task<(GitWorkingCopyStatus? Status, bool TrustValid)> ReadAsync(
+        string path,
+        GitTrustSnapshot approval,
+        string? configuredExecutable,
+        Func<Process, bool> launch,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (GitWorkingTree.FindTrustedRoot(root, trustedRoots) != root)
+        var candidate = CaptureApproval(path, configuredExecutable);
+        if (candidate is null || candidate.Snapshot != approval)
         {
-            return null;
+            return (null, CaptureApproval(approval.Root, configuredExecutable)?.Snapshot == approval);
         }
 
+        var root = approval.Root;
         using var _ = PerformanceTrace.Begin($"git status({Path.GetFileName(root)})");
-        var gitExe = ResolveGitExe();
-        if (gitExe is null)
-        {
-            return null;
-        }
+        var gitExe = candidate.Executable;
         try
         {
+            using var job = new JobObject(512L * 1024 * 1024);
             using var process = new Process();
             process.StartInfo.FileName = gitExe;
-            process.StartInfo.WorkingDirectory = root;
+            process.StartInfo.WorkingDirectory = Path.GetDirectoryName(gitExe)!;
             process.StartInfo.UseShellExecute = false;
             process.StartInfo.CreateNoWindow = true;
             process.StartInfo.RedirectStandardOutput = true;
             process.StartInfo.RedirectStandardError = true;
+            process.StartInfo.RedirectStandardInput = true;
             process.StartInfo.StandardOutputEncoding = Encoding.UTF8;
             process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
-            // Keep a shell's repository overrides from redirecting this scan.
-            process.StartInfo.Environment.Remove("GIT_DIR");
-            process.StartInfo.Environment.Remove("GIT_COMMON_DIR");
-            process.StartInfo.Environment.Remove("GIT_WORK_TREE");
-            process.StartInfo.Environment.Remove("GIT_INDEX_FILE");
-            if (Path.GetDirectoryName(root) is { } parent)
-            {
-                process.StartInfo.Environment["GIT_CEILING_DIRECTORIES"] = parent;
-            }
-            // These settings reduce side effects within repositories the user
-            // trusts. Git still reads the repository's own configuration.
+            // Exclude inherited Git configuration, executable overrides and
+            // environment-driven repository redirection.
+            var environment = process.StartInfo.Environment;
+            environment.Clear();
+            environment["SystemRoot"] = Path.GetDirectoryName(Environment.SystemDirectory)!;
+            environment["WINDIR"] = environment["SystemRoot"];
+            environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            environment["GIT_CONFIG_GLOBAL"] = "NUL";
+            environment["GIT_COMMON_DIR"] = Path.Combine(root, ".git");
+            environment["GIT_TERMINAL_PROMPT"] = "0";
+            environment["GIT_NO_LAZY_FETCH"] = "1";
+            environment["GIT_ATTR_NOSYSTEM"] = "1";
+            environment["PATH"] = Path.GetDirectoryName(gitExe) + Path.PathSeparator + Environment.SystemDirectory;
+            process.StartInfo.ArgumentList.Add("--git-dir=" + Path.Combine(root, ".git"));
+            process.StartInfo.ArgumentList.Add("--work-tree=" + root);
+            process.StartInfo.ArgumentList.Add("--no-pager");
             process.StartInfo.ArgumentList.Add("--no-optional-locks");
             process.StartInfo.ArgumentList.Add("-c");
-            process.StartInfo.ArgumentList.Add("core.fsmonitor=");
+            process.StartInfo.ArgumentList.Add("core.fsmonitor=false");
             process.StartInfo.ArgumentList.Add("-c");
             process.StartInfo.ArgumentList.Add("core.hooksPath=NUL");
             process.StartInfo.ArgumentList.Add("-c");
-            process.StartInfo.ArgumentList.Add("protocol.file.allow=never");
+            process.StartInfo.ArgumentList.Add("protocol.allow=never");
             process.StartInfo.ArgumentList.Add("-c");
-            process.StartInfo.ArgumentList.Add("core.sshCommand=");
+            process.StartInfo.ArgumentList.Add("submodule.recurse=false");
             process.StartInfo.ArgumentList.Add("-c");
-            process.StartInfo.ArgumentList.Add("core.pager=cat");
+            process.StartInfo.ArgumentList.Add("core.attributesFile=NUL");
             // -c core.quotepath=off avoids \xxx octal escapes for non-ASCII paths.
             process.StartInfo.ArgumentList.Add("-c");
             process.StartInfo.ArgumentList.Add("core.quotepath=off");
@@ -106,11 +177,32 @@ internal static class GitStatusReader
             process.StartInfo.ArgumentList.Add("--branch");
             process.StartInfo.ArgumentList.Add("--untracked-files=normal");
             process.StartInfo.ArgumentList.Add("--no-renames");
+            process.StartInfo.ArgumentList.Add("--ignore-submodules=all");
 
+            // Deny config writes/deletes while Git reads it. The additional
+            // snapshot checks catch observable path or metadata replacement.
+            using var configLease = new FileStream(Path.Combine(root, ".git", "config"),
+                FileMode.Open, FileAccess.Read, FileShare.Read);
+            // Block replacement and writes to the exact executable during the
+            // scan. Its runtime DLLs remain part of the trusted installation.
+            using var executableLease = new FileStream(gitExe, FileMode.Open, FileAccess.Read, FileShare.Read);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                process.Start();
+                if (CaptureApproval(path, configuredExecutable) != candidate)
+                {
+                    return (null, CaptureApproval(root, configuredExecutable)?.Snapshot == approval);
+                }
+                if (!launch(process))
+                {
+                    return (null, false);
+                }
+                if (!job.Assign(process))
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                    return (null, CaptureApproval(root, configuredExecutable)?.Snapshot == approval);
+                }
+                process.StandardInput.Close();
             }
             catch (OperationCanceledException)
             {
@@ -118,8 +210,8 @@ internal static class GitStatusReader
             }
             catch
             {
-                // git not on PATH — silently disable Git features.
-                return null;
+                // Missing or unusable installation — leave Git status blank.
+                return (null, CaptureApproval(root, configuredExecutable)?.Snapshot == approval);
             }
 
             var stdoutTask = ReadStatusOutputAsync(process.StandardOutput, cancellationToken);
@@ -135,7 +227,7 @@ internal static class GitStatusReader
             catch (TimeoutException)
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                return null;
+                return (null, CaptureApproval(root, configuredExecutable)?.Snapshot == approval);
             }
             catch (OperationCanceledException)
             {
@@ -145,11 +237,15 @@ internal static class GitStatusReader
 
             if (process.ExitCode != 0)
             {
-                return null;
+                return (null, CaptureApproval(root, configuredExecutable)?.Snapshot == approval);
             }
 
             var output = await stdoutTask;
-            return output is null ? null : GitStatusParser.Parse(root, output);
+            if (CaptureApproval(path, configuredExecutable) != candidate)
+            {
+                return (null, CaptureApproval(root, configuredExecutable)?.Snapshot == approval);
+            }
+            return (output is null ? null : GitStatusParser.Parse(root, output), true);
         }
         catch (OperationCanceledException)
         {
@@ -157,7 +253,7 @@ internal static class GitStatusReader
         }
         catch
         {
-            return null;
+            return (null, CaptureApproval(root, configuredExecutable)?.Snapshot == approval);
         }
     }
 

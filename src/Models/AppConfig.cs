@@ -31,7 +31,7 @@ public sealed class AppConfig
     public TerminalConfig Terminal { get; } = new();
     public Dictionary<string, string> OpenWith { get; } = new(StringComparer.OrdinalIgnoreCase);
     public StartupConfig Startup { get; } = new();
-    public IReadOnlySet<string> TrustedGitRoots { get; private set; } = new HashSet<string>(StringComparer.Ordinal);
+    public string? GitExecutable { get; private set; }
     public List<UserCommand> Commands { get; } = [];
     public List<string> Errors { get; } = [];
 
@@ -201,7 +201,16 @@ public sealed class AppConfig
                     ParseStartup(config, key, value);
                     break;
                 case "git" when key.Equals("trustedRoots", StringComparison.OrdinalIgnoreCase):
-                    config.ParseTrustedGitRoots(value);
+                    // Legacy path-only approvals never authorize a Git process.
+                    break;
+                case "git" when key.Equals("executable", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseString(value, out var gitExecutable) && Path.IsPathFullyQualified(gitExecutable))
+                        config.GitExecutable = gitExecutable;
+                    else
+                    {
+                        config.GitExecutable = "";
+                        config.AddError("git.executable must be an absolute path to git.exe");
+                    }
                     break;
                 case "commands":
                     if (command is not null)
@@ -433,29 +442,6 @@ public sealed class AppConfig
         {
             if (TryParseString(value, out var sh)) command.Shell = sh;
             else config.AddError($"Invalid command shell: {value}");
-        }
-    }
-
-    private void ParseTrustedGitRoots(string value)
-    {
-        var roots = new HashSet<string>(StringComparer.Ordinal);
-        TrustedGitRoots = roots;
-        if (!TryParseStringArray(value, out var paths))
-        {
-            AddError("git.trustedRoots must be an array of repository paths");
-            return;
-        }
-
-        foreach (var path in paths)
-        {
-            if (GitWorkingTree.NormalizeRoot(ExpandUserPath(path)) is { } root)
-            {
-                roots.Add(root);
-            }
-            else
-            {
-                AddError($"git.trustedRoots requires an absolute repository path: {path}");
-            }
         }
     }
 
@@ -900,8 +886,9 @@ public sealed class AppConfig
         # rightActiveTab = 0
         # geometry = "1200x800+100+50"   # [WxH][+X+Y]; -X/-Y = from right/bottom
         #
+        # Git status requires an explicit approval from the file-list context menu.
         # [git]
-        # trustedRoots = ["C:/source/my-repo"]  # exact working-tree roots for automatic Git status
+        # executable = "E:/tools/PortableGit/mingw64/bin/git.exe"
         #
         # External terminal (toolbar / openTerminal) and built-in pane:
         # [terminal]

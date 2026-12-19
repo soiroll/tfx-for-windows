@@ -14,6 +14,9 @@ public partial class MainWindow
     private GitWorkingCopyStatus? _rightGitStatus;
     private CancellationTokenSource? _leftGitCts;
     private CancellationTokenSource? _rightGitCts;
+    private readonly Dictionary<string, GitTrustSnapshot> _gitApprovals = new(StringComparer.Ordinal);
+    private readonly object _gitApprovalLock = new();
+    private readonly Dictionary<string, GitTrustSnapshot> _blockedPersistentRoots = new(StringComparer.Ordinal);
 
     private string? GetGitRoot(Pane pane) => pane == Pane.Left ? _leftGitRoot : _rightGitRoot;
     private GitWorkingCopyStatus? GetGitStatus(Pane pane) => pane == Pane.Left ? _leftGitStatus : _rightGitStatus;
@@ -35,14 +38,14 @@ public partial class MainWindow
     /// <summary>
     /// Called from <c>Navigate</c> after the new path is set. Walks for a
     /// <c>.git</c> ancestor and starts a background <c>git status</c> only for
-    /// explicitly trusted roots. Otherwise clears Git state for this pane.
+    /// explicitly approved snapshots. Otherwise clears Git state for this pane.
     /// </summary>
     private void RefreshGitStatusForPane(Pane pane)
     {
         var path = PathOf(pane);
-        var root = GitWorkingTree.FindTrustedRoot(path, _config.TrustedGitRoots);
+        var approval = FindGitApproval(path);
 
-        if (root is null)
+        if (approval is null)
         {
             CancelGitFetch(pane);
             SetGitState(pane, null, null);
@@ -52,13 +55,139 @@ public partial class MainWindow
             return;
         }
 
-        SetGitState(pane, root, root == GetGitRoot(pane) ? GetGitStatus(pane) : null);
-        EnsureGitRootWatcher(pane, root);
-        _ = FetchGitStatusAsync(pane, root);
+        SetGitState(pane, approval.Root, null);
+        ClearGitBadges(pane);
+        UpdateGitBranchText();
+        EnsureGitRootWatcher(pane, approval.Root);
+        _ = FetchGitStatusAsync(pane, approval);
     }
 
-    private async Task FetchGitStatusAsync(Pane pane, string root)
+    private GitTrustSnapshot? FindGitApproval(string? path, bool includeBlocked = false)
     {
+        if (string.IsNullOrEmpty(path) || ArchivePath.Contains(path)
+            || GitWorkingTree.NormalizeRoot(path) is not { } normalized)
+        {
+            return null;
+        }
+
+        // Inspect only lexical ancestors and the per-user approval store.
+        // The background reader independently verifies the physical repository.
+        lock (_gitApprovalLock)
+        {
+            for (var root = normalized; root is not null; root = Path.GetDirectoryName(root))
+            {
+                if (GetGitApproval(root, includeBlocked) is { } approval)
+                {
+                    return approval;
+                }
+            }
+            return null;
+        }
+    }
+
+    // A remembered approval is read again at launch so revocation from
+    // another tfx instance takes effect.
+    private GitTrustSnapshot? GetGitApproval(string root, bool includeBlocked = false)
+    {
+        lock (_gitApprovalLock)
+        {
+            if (_gitApprovals.TryGetValue(root, out var session))
+            {
+                return session;
+            }
+            if (_blockedPersistentRoots.TryGetValue(root, out var blocked))
+            {
+                return includeBlocked ? blocked : null;
+            }
+            return GitApprovalStore.Default.FindRemembered(root);
+        }
+    }
+
+    private async Task ApproveGitStatusAsync(Pane pane, bool remember)
+    {
+        var path = PathOf(pane);
+        var configuredExecutable = _config.GitExecutable;
+        var candidate = await Task.Run(() => GitStatusReader.CaptureApproval(path, configuredExecutable));
+        if (candidate is null)
+        {
+            SetStatus(Loc.T("Git status unavailable: unsupported or unsafe repository."));
+            return;
+        }
+        if (PathOf(pane) != path || _config.GitExecutable != configuredExecutable)
+        {
+            return;
+        }
+        var snapshot = candidate.Snapshot;
+        var message = remember
+            ? "Remember Git status approval for this repository across restarts?\n\nRepository: {0}\nGit executable: {1}\nFingerprint: {2}\n\nApprove only a repository and Git installation you trust."
+            : "Allow Git status for this repository until tfx closes?\n\nRepository: {0}\nGit executable: {1}\nFingerprint: {2}\n\nApprove only a repository and Git installation you trust.";
+        if (!Confirm(Loc.F(message,
+            snapshot.Root, candidate.Executable, snapshot.Fingerprint), Loc.T("Allow Git status"), defaultToCancel: true))
+        {
+            return;
+        }
+        if (await Task.Run(() => GitStatusReader.CaptureApproval(path, configuredExecutable)) != candidate ||
+            PathOf(pane) != path || _config.GitExecutable != configuredExecutable)
+        {
+            SetStatus(Loc.T("Git repository changed; approval required again."));
+            return;
+        }
+        lock (_gitApprovalLock)
+        {
+            var stored = remember ? GitApprovalStore.Default.TryRemember(snapshot) : GitApprovalStore.Default.TryForget(snapshot.Root);
+            if (!stored)
+            {
+                SetStatus(Loc.T("Git approval storage failed."));
+                return;
+            }
+            _blockedPersistentRoots.Remove(snapshot.Root);
+            _gitApprovals.Remove(snapshot.Root);
+            if (!remember)
+            {
+                _gitApprovals[snapshot.Root] = snapshot;
+            }
+        }
+        if (_fileColumns.FirstOrDefault(column => column.Id == "Git") is { } gitColumn)
+        {
+            SetColumnVisibleInternal(gitColumn, true);
+        }
+        RefreshGitStatusForPane(Pane.Left);
+        RefreshGitStatusForPane(Pane.Right);
+    }
+
+    private void RevokeGitApproval(GitTrustSnapshot approval, bool changed = false)
+    {
+        lock (_gitApprovalLock)
+        {
+            if (GetGitApproval(approval.Root, includeBlocked: true) != approval)
+            {
+                return;
+            }
+            _gitApprovals.Remove(approval.Root);
+            if (!GitApprovalStore.Default.TryForget(approval.Root))
+            {
+                _blockedPersistentRoots[approval.Root] = approval;
+                SetStatus(Loc.T("Git approval was disabled for this session, but could not be removed from disk."));
+            }
+            else if (changed)
+            {
+                _blockedPersistentRoots.Remove(approval.Root);
+                SetStatus(Loc.T("Git repository changed; approval required again."));
+            }
+            else
+            {
+                _blockedPersistentRoots.Remove(approval.Root);
+            }
+        }
+        RefreshGitStatusForPane(Pane.Left);
+        RefreshGitStatusForPane(Pane.Right);
+    }
+
+    private async Task FetchGitStatusAsync(Pane pane, GitTrustSnapshot approval)
+    {
+        var root = approval.Root;
+        var path = PathOf(pane);
+        var configuredExecutable = _config.GitExecutable;
         CancelGitFetch(pane);
         var cts = new CancellationTokenSource();
         // Capture the token before handing it to the lambda: the lambda runs on
@@ -66,18 +195,25 @@ public partial class MainWindow
         // re-navigation may have disposed `cts` — reading cts.Token at that
         // point throws ObjectDisposedException into an unobserved task.
         var token = cts.Token;
-        var trustedRoots = _config.TrustedGitRoots;
         if (pane == Pane.Left) _leftGitCts = cts;
         else _rightGitCts = cts;
 
-        GitWorkingCopyStatus? status;
+        (GitWorkingCopyStatus? Status, bool TrustValid) result;
         try
         {
             // Run off the UI thread: ReadAsync spawns `git status` and the
             // process spawn itself (before its first await) would otherwise run
             // synchronously on the caller. This handler is invoked on the UI
             // thread for every navigation, tab switch and external change.
-            status = await Task.Run(() => GitStatusReader.ReadAsync(root, trustedRoots, token), token);
+            result = await Task.Run(() => GitStatusReader.ReadAsync(path, approval, configuredExecutable, process =>
+            {
+                // Serialize process creation with the UI's revocation.
+                lock (_gitApprovalLock)
+                {
+                    token.ThrowIfCancellationRequested();
+                    return GetGitApproval(root) == approval && process.Start();
+                }
+            }, token), token);
         }
         catch (OperationCanceledException)
         {
@@ -88,13 +224,22 @@ public partial class MainWindow
         {
             return;
         }
+        if (!result.TrustValid)
+        {
+            RevokeGitApproval(approval, changed: true);
+            return;
+        }
+        if (FindGitApproval(PathOf(pane)) != approval)
+        {
+            return;
+        }
         // If user navigated away while we were fetching, drop the result.
         if (!string.Equals(GetGitRoot(pane), root, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        SetGitState(pane, root, status);
+        SetGitState(pane, root, result.Status);
         ApplyGitBadges(pane);
         UpdateGitBranchText();
     }
@@ -176,14 +321,13 @@ public partial class MainWindow
 
     private static string? MakeRelativeForGit(string root, string fullPath)
     {
-        var normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (!fullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+        var rest = Path.GetRelativePath(root, fullPath);
+        if (Path.IsPathRooted(rest) || rest == ".."
+            || rest.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
         {
             return null;
         }
-        var rest = fullPath[normalizedRoot.Length..]
-            .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return rest.Replace('\\', '/');
+        return rest == "." ? "" : rest.Replace('\\', '/');
     }
 
     private void UpdateGitBranchText()
@@ -249,12 +393,12 @@ public partial class MainWindow
 
         Activated += (_, _) =>
         {
-            if (_leftGitRefreshPending)
+            if (_leftGitRefreshPending || GetGitRoot(Pane.Left) is not null || FindGitApproval(PathOf(Pane.Left)) is not null)
             {
                 _leftGitRefreshPending = false;
                 RefreshGitStatusForPane(Pane.Left);
             }
-            if (_rightGitRefreshPending)
+            if (_rightGitRefreshPending || GetGitRoot(Pane.Right) is not null || FindGitApproval(PathOf(Pane.Right)) is not null)
             {
                 _rightGitRefreshPending = false;
                 RefreshGitStatusForPane(Pane.Right);
@@ -264,11 +408,7 @@ public partial class MainWindow
 
     private void FireGitRefresh(Pane pane)
     {
-        var root = GetGitRoot(pane);
-        if (root is not null)
-        {
-            _ = FetchGitStatusAsync(pane, root);
-        }
+        RefreshGitStatusForPane(pane);
     }
 
     private async void EnsureGitRootWatcher(Pane pane, string root)
@@ -339,18 +479,24 @@ public partial class MainWindow
             return;
         }
 
-        FileSystemEventHandler change = (_, e) => OnGitWatchEvent(pane, root, e.FullPath);
+        FileSystemEventHandler change = (_, e) => OnGitWatchEvent(pane, root, e.FullPath, e.ChangeType);
         watcher.Changed += change;
         watcher.Created += change;
         watcher.Deleted += change;
         watcher.Renamed += (_, e) =>
         {
-            OnGitWatchEvent(pane, root, e.OldFullPath);
-            OnGitWatchEvent(pane, root, e.FullPath);
+            OnGitWatchEvent(pane, root, e.OldFullPath, WatcherChangeTypes.Renamed);
+            OnGitWatchEvent(pane, root, e.FullPath, WatcherChangeTypes.Renamed);
         };
         // Buffer overflow means "an unknown number of things changed" — treat
         // it as a change rather than tearing the watcher down.
-        watcher.Error += (_, _) => Dispatcher.BeginInvoke(() => KickGitDebounce(pane));
+        watcher.Error += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (GetGitApproval(root) is { } approval)
+            {
+                RevokeGitApproval(approval, changed: true);
+            }
+        });
 
         try
         {
@@ -366,13 +512,38 @@ public partial class MainWindow
     }
 
     /// <summary>Runs on the FSW callback thread — keep it allocation-light.</summary>
-    private void OnGitWatchEvent(Pane pane, string root, string fullPath)
+    private void OnGitWatchEvent(Pane pane, string root, string fullPath, WatcherChangeTypes changeType)
     {
+        if (IsGitTrustRelevantChange(root, fullPath, changeType))
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (GetGitApproval(root) is { } approval)
+                {
+                    RevokeGitApproval(approval, changed: true);
+                }
+            });
+            return;
+        }
         if (!IsGitBadgeRelevantChange(root, fullPath))
         {
             return;
         }
         Dispatcher.BeginInvoke(() => KickGitDebounce(pane));
+    }
+
+    private static bool IsGitTrustRelevantChange(string root, string fullPath, WatcherChangeTypes changeType)
+    {
+        var metadata = Path.Combine(root, ".git");
+        return fullPath.Equals(Path.Combine(metadata, "config"), StringComparison.OrdinalIgnoreCase)
+            || fullPath.Equals(Path.Combine(metadata, "config.worktree"), StringComparison.OrdinalIgnoreCase)
+            || fullPath.Equals(Path.Combine(metadata, "commondir"), StringComparison.OrdinalIgnoreCase)
+            || fullPath.Equals(Path.Combine(metadata, "objects", "info", "alternates"), StringComparison.OrdinalIgnoreCase)
+            || fullPath.Equals(Path.Combine(metadata, "objects", "info", "http-alternates"), StringComparison.OrdinalIgnoreCase)
+            || (changeType != WatcherChangeTypes.Changed &&
+                (fullPath.Equals(metadata, StringComparison.OrdinalIgnoreCase)
+                    || fullPath.Equals(Path.Combine(metadata, "objects"), StringComparison.OrdinalIgnoreCase)
+                    || fullPath.Equals(Path.Combine(metadata, "objects", "info"), StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>
@@ -501,6 +672,12 @@ public partial class MainWindow
 
     private void DisposeGitWatch()
     {
+        CancelGitFetch(Pane.Left);
+        CancelGitFetch(Pane.Right);
+        lock (_gitApprovalLock)
+        {
+            _gitApprovals.Clear();
+        }
         DisposeGitWatcher(Pane.Left);
         DisposeGitWatcher(Pane.Right);
     }

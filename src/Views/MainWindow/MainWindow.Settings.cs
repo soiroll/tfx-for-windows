@@ -249,7 +249,7 @@ public partial class MainWindow
             return; // touched but unchanged
         }
         _lastConfigText = text;
-        var previousTrustedRoots = _config.TrustedGitRoots;
+        var previousGitExecutable = _config.GitExecutable;
 
         try
         {
@@ -263,7 +263,7 @@ public partial class MainWindow
         }
 
         ApplyLoadedConfig();
-        if (!previousTrustedRoots.SetEquals(_config.TrustedGitRoots))
+        if (!string.Equals(previousGitExecutable, _config.GitExecutable, StringComparison.Ordinal))
         {
             RefreshGitStatusForPane(Pane.Left);
             RefreshGitStatusForPane(Pane.Right);

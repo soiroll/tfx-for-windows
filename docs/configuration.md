@@ -281,14 +281,28 @@ geometry = "1200x800+100+50"
 
 ### `[git]`
 
-Choose the working trees where tfx should automatically refresh Git badges and the branch label. The default list is empty.
+Git status is disabled by default. Open a repository and choose an approval mode from the file-list context menu under **Git status**.
+
+- **Allow Git status for this session...** — approval expires when tfx closes.
+- **Remember Git status approval...** — saves the fingerprint in the current user's private `%LOCALAPPDATA%\Tfx\GitTrust` directory.
+- **Revoke Git status approval** — removes the approval, including its saved record.
+
+Choose the other approval mode for the same repository to switch modes. Legacy `[git] trustedRoots` entries are ignored.
+
+Approvals bind the work tree, Git directory and configuration file identities, the SHA-256 of the configuration, and the absolute path and SHA-256 of the Git executable. tfx checks the snapshot before and after running Git and revokes approval on a detected change. Nested repositories require separate approval. Use the same path letter case as when approving.
+
+Only ordinary `.git` directories on local fixed drives and a restricted subset of basic Git configuration are supported. Linked worktrees, junctions, symlinks, UNC/network paths, includes, external filters, extensions and ambiguous configuration syntax are rejected.
+
+Standard Git for Windows installations are detected under Program Files. For PortableGit, configure the absolute path to the actual executable.
 
 ```toml
 [git]
-trustedRoots = ["C:/source/my-repo", "~/source/another-repo"]
+executable = "E:/tools/PortableGit/mingw64/bin/git.exe"
 ```
 
-Use the path of each working-tree root that contains its `.git` directory or file, with the same letter case shown by Explorer. An entry applies to that repository only. Git reads repository configuration, so add only working trees whose origin you trust. Changes take effect when you save the file.
+PATH is excluded from executable discovery. If the conventional PortableGit `cmd/git.exe` wrapper is configured, tfx selects `mingw64/bin/git.exe` instead. Check the executable path in the approval dialog. The installation's DLLs and accompanying files must also be trusted, so use an installation protected from modification by other users.
+
+Saved approvals have a private user ACL. A process running as the same user can still modify approval or repository data, and races between validation and launch remain possible. The entire Git installation's DLLs are outside the fingerprint. Session-only approval avoids retaining an approval on disk. Switching to session-only is refused when an existing saved approval cannot be removed.
 
 ### `[shortcuts]`
 
