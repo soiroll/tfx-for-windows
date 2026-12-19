@@ -131,6 +131,25 @@ README に記載された防御も、対象コミットのコードと実行結�
 
 実装を再検討する場合は、両 UNC 形式とディストリビューション・ユーザーの識別、Linux の大文字小文字を区別したパス照合、NUL 区切り Git 出力、承認・取消、設定やメタデータ差し替え、設定由来ヘルパー未実行、外部ファイル・ネットワーク・ソケットへのアクセス拒否、タイムアウト後の全プロセス終了を受け入れ試験に含める。Landlock / seccomp / bubblewrap の利用不能時に無隔離実行へフォールバックしないことも確認する。
 
+#### WSL2 実装の設計決定
+
+上記の設計記録を踏まえ、WSL2 専用の実行経路を追加した。Windows の承認 UI、セッション承認、ユーザー専用 ACL による永続承認、取消処理を共用する。WSL UNC は別名を正規化し、Linux パスの比較は ordinal で行う。Windows のファイル ID 取得処理は WSL に適用しない。
+
+- 固定のゲストヘルパーは Git を起動せずに HEAD と承認用指紋を取得する。承認後の実行時にも Linux 側で指紋を照合する。
+- Git 実行時は bubblewrap の読み取り専用 bind mount と user/PID/network/IPC/UTS namespace、seccomp、固定設定、子プロセス・時間・出力の制限を適用する。必要な機能が利用できない場合は処理を中止する。
+- Git の出力は porcelain v2 の NUL 区切りを使用し、ファイルとディレクトリの状態は Linux の大小文字を区別して照合する。
+- ディストリビューションのシステム実行環境と既定の非 root ユーザーを信頼の前提とする。別のマウントや未対応の Git メタデータへの対応は保留する。WSL1 は対象外とする。
+
+参照: [Codex Linux sandbox](https://github.com/openai/codex/blob/main/codex-rs/linux-sandbox/README.md)。
+
+受け入れ試験は、通常の状態表示と detached HEAD、両 UNC 形式、名前の大文字・小文字、セッション承認・永続承認・取消、ネストしたリポジトリ、設定差し替え、外部ヘルパー・ソケット・ネットワークへのアクセス拒否、タイムアウト、隔離機能不足時の停止を対象とする。実機での名前空間および seccomp の動作確認は静的レビューやパーサーの単体試験と区別する。
+
+今回の検証結果（Ubuntu-22.04、WSL2、x86-64）
+
+- `python3 -B Tfx.Tests/WslGitSandboxTests.py -v` は5件成功。実際の bubblewrap 内の Git 状態（ステージ済み・未ステージ・未追跡）、設定変更による拒否、シンボリックリンク・alternates・FIFO の拒否、seccomp によるソケット・プロセス生成・io_uring の拒否を確認した。
+- Windows 側で `TFX_TEST_WSL_DISTRO=Ubuntu-22.04` を指定した `dotnet test Tfx.Tests/Tfx.Tests.csproj --no-restore` は269件成功、1件スキップ。WSL の両 UNC 形式、承認・起動拒否・状態表示・設定変更時の無効化、永続承認の別名と大文字・小文字の照合を確認した。Git for Windows の実行ファイルを指定する既存の実機試験はスキップした。
+- `dotnet build Tfx.csproj --no-restore` は警告・エラー各0件。WPF の実際の画面操作、ARM64、他ディストリビューション、同一ユーザーや特権ユーザーによるマウント変更との競合は未検証である。
+
 ### その他の監査項目
 
 Git 以外の以下の結果は開始時点のコードに対する静的監査である。
