@@ -310,6 +310,20 @@ PATH is excluded from executable discovery. If the conventional PortableGit `cmd
 
 Saved approvals have a private user ACL. A process running as the same user can still modify approval or repository data, and races between validation and launch remain possible. The entire Git installation's DLLs are outside the fingerprint. Session-only approval avoids retaining an approval on disk. Switching to session-only is refused when an existing saved approval cannot be removed.
 
+#### WSL Environment Verification Command
+
+If you see the following message:
+"Git status display is unavailable. Please verify the availability of the WSL repository, Git, Python 3, bubblewrap, libseccomp, and namespaces."
+
+```sh
+test -x /usr/bin/python3 && /usr/bin/python3 -I -S -c 'import ctypes; print("python OK")'
+test -x /usr/bin/git && /usr/bin/git --version
+test -x /usr/bin/bwrap && /usr/bin/bwrap --version
+ldconfig -p | grep libseccomp
+id -u
+uname -m
+```
+
 ### `[shortcuts]`
 
 Shortcuts are written with Windows-native modifier names.

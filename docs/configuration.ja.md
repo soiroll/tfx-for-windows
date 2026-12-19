@@ -310,6 +310,21 @@ PATH は実行ファイルの探索に使用しません。通常の PortableGit
 
 永続承認は他ユーザーからの書き込みを ACL で制限します。同一ユーザー権限のプロセスによる承認やリポジトリの改変、および照合と起動の間の競合には制約が残ります。Git の付属 DLL 全体の指紋照合は行いません。起動中のみの承認は永続的な承認情報を残さないため、安全性優先の場合に適しています。既存の永続承認を削除できない環境では、安全側に切替を中止します。
 
+#### WSL環境確認コマンド
+
+「Git 状態表示を利用できません。WSL リポジトリ、Git、Python 3、bubblewrap、libseccomp、名前空間の利用可否を確認してください。」
+と表示されたら
+
+```sh
+test -x /usr/bin/python3 && /usr/bin/python3 -I -S -c 'import ctypes; print("python OK")'
+test -x /usr/bin/git && /usr/bin/git --version
+test -x /usr/bin/bwrap && /usr/bin/bwrap --version
+ldconfig -p | grep libseccomp
+id -u
+uname -m
+```
+
+
 ### `[shortcuts]`
 
 ショートカットは Windows 版の自然な修飾キー名で書きます。
