@@ -44,6 +44,7 @@ public partial class MainWindow
         var terminal = new MenuItem { Header = Loc.T("Terminal Settings...") };
         terminal.Click += (_, _) => OpenTerminalSettings();
         menu.Items.Add(terminal);
+        menu.Items.Add(CreateCommandApprovalMenu());
 
         menu.IsOpen = true;
     }
@@ -249,6 +250,7 @@ public partial class MainWindow
             return; // touched but unchanged
         }
         _lastConfigText = text;
+        var previousConfig = _config;
         var previousGitExecutable = _config.GitExecutable;
 
         try
@@ -262,6 +264,7 @@ public partial class MainWindow
             _config = broken;
         }
 
+        var approvalsValid = InvalidateChangedCommandApprovals(previousConfig);
         ApplyLoadedConfig();
         if (!string.Equals(previousGitExecutable, _config.GitExecutable, StringComparison.Ordinal))
         {
@@ -284,6 +287,8 @@ public partial class MainWindow
         {
             SetStatus(Loc.T("Config reloaded"));
         }
+        if (!approvalsValid)
+            SetStatus(Loc.T("Command approval storage failed. Affected commands are blocked in this tfx instance. Saved approvals may remain on disk."));
     }
 
     private const int ConfigErrorDialogMax = 10;

@@ -22,6 +22,7 @@
     <EmbeddedResource Include="..\Assets\wsl-git-status.py" LogicalName="Tfx.WslGitStatus.py" />
     <Compile Include="..\src\Services\JobObject.cs" Link="JobObject.cs" />
     <Compile Include="..\src\Services\GitApprovalStore.cs" Link="GitApprovalStore.cs" />
+    <Compile Include="..\src\Services\CommandApproval.cs" Link="CommandApproval.cs" />
     <EmbeddedResource Include="..\App.xaml" LogicalName="Tfx.App.xaml" />
   </ItemGroup>
 

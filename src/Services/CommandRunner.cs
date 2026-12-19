@@ -79,7 +79,7 @@ internal static class CommandRunner
         command.Extensions.Count > 0 && !command.Extensions.Contains("*");
 
     private static (string Executable, string Arguments, string? ScriptPath, bool DirectProcess) PrepareInvocation(
-        UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir, string defaultShell)
+        CommandApprovalSnapshot command, IReadOnlyList<FileItem> selection, string cwd)
     {
         var first = selection.Count > 0 ? selection[0].FullPath : cwd;
         var values = new Dictionary<string, string[]>
@@ -89,12 +89,11 @@ internal static class CommandRunner
             ["name"] = [Path.GetFileName(first)], ["stem"] = [Path.GetFileNameWithoutExtension(first)],
             ["ext"] = [Path.GetExtension(first).TrimStart('.')]
         };
-        // Expand configured environment references before inserting the scripts folder.
-        var template = Environment.ExpandEnvironmentVariables(command.Run);
-        if (template.Contains('\n'))
+        var scriptsDir = command.ScriptsDirectory;
+        var template = command.ExpandedRun;
+        if (command.IsMultiline)
         {
-            var (shellExe, _) = SplitCommandLine(command.Shell ?? defaultShell);
-            if (shellExe.Length == 0) shellExe = "powershell.exe";
+            var shellExe = command.Executable;
             var shell = ShellPath.ForExecutable(shellExe)
                 ?? throw new ArgumentException("Multiline commands require PowerShell, cmd, or Bash configured directly.");
             var script = ShellScriptTemplate.Expand(template, values, shell, scriptsDir);
@@ -105,7 +104,7 @@ internal static class CommandRunner
         var (executable, args) = SplitCommandLine(template);
         if (ShellScriptTemplate.HasPathTokens(executable))
             throw new ArgumentException("The executable must be specified in the command configuration.");
-        executable = executable.Replace("{scripts}", scriptsDir, StringComparison.Ordinal);
+        executable = command.Executable;
         if (!ShellScriptTemplate.HasPathTokens(args))
             return (executable, args.Replace("{scripts}", scriptsDir, StringComparison.Ordinal), null, false);
 
@@ -132,8 +131,9 @@ internal static class CommandRunner
     /// <paramref name="cwd"/> is the current folder, used as the
     /// working directory and for the <c>{cwd}</c> token.
     /// </summary>
-    public static bool Run(UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir, string shellCommandLine, out string? error) =>
-        Start(command, selection, cwd, scriptsDir, shellCommandLine, null, null, out error);
+    public static bool Run(CommandApprovalSnapshot command, IReadOnlyList<FileItem> selection, string cwd,
+        Func<bool> authorize, out string? error) =>
+        Start(command, selection, cwd, authorize, null, null, out error);
 
     /// <summary>
     /// Runs the command with its stdout/stderr redirected, streaming each line to
@@ -142,26 +142,31 @@ internal static class CommandRunner
     /// the process can't be started. Lines arrive on background threads.
     /// </summary>
     public static bool RunCaptured(
-        UserCommand command,
+        CommandApprovalSnapshot command,
         IReadOnlyList<FileItem> selection,
         string cwd,
-        string scriptsDir,
-        string shellCommandLine,
+        Func<bool> authorize,
         Action<string> onLine,
         Action? onExit,
         out string? error) =>
-        Start(command, selection, cwd, scriptsDir, shellCommandLine, onLine, onExit, out error);
+        Start(command, selection, cwd, authorize, onLine, onExit, out error);
 
     private static bool Start(
-        UserCommand command, IReadOnlyList<FileItem> selection, string cwd, string scriptsDir,
-        string shellCommandLine, Action<string>? onLine, Action? onExit, out string? error)
+        CommandApprovalSnapshot command, IReadOnlyList<FileItem> selection, string cwd,
+        Func<bool> authorize, Action<string>? onLine, Action? onExit, out string? error)
     {
         error = null;
         var workDir = WorkingDirectoryFor(selection, cwd);
         string? scriptPath = null;
         try
         {
-            var (exe, args, file, directProcess) = PrepareInvocation(command, selection, cwd, scriptsDir, shellCommandLine);
+            if (!authorize())
+            {
+                error = Loc.T("Command approval required or changed.");
+                return false;
+            }
+            try { Directory.CreateDirectory(command.ScriptsDirectory); } catch { }
+            var (exe, args, file, directProcess) = PrepareInvocation(command, selection, cwd);
             scriptPath = file;
             if (string.IsNullOrWhiteSpace(exe))
             {
@@ -176,6 +181,12 @@ internal static class CommandRunner
                 UseShellExecute = onLine is null && !directProcess
             };
 
+            // Recheck immediately before either process launch, including after script preparation.
+            if (!authorize())
+            {
+                error = Loc.T("Command approval required or changed.");
+                return false;
+            }
             if (onLine is not null)
             {
                 var process = StartWithOutput(startInfo, onLine);
@@ -316,27 +327,6 @@ internal static class CommandRunner
     /// keeps a spaced executable path intact; otherwise the first whitespace run
     /// separates the two.
     /// </summary>
-    internal static (string Executable, string Arguments) SplitCommandLine(string commandLine)
-    {
-        var s = commandLine.TrimStart();
-        if (s.Length == 0)
-        {
-            return ("", "");
-        }
-
-        if (s[0] == '"')
-        {
-            var end = s.IndexOf('"', 1);
-            if (end > 0)
-            {
-                var exe = s[1..end];
-                var rest = s[(end + 1)..].TrimStart();
-                return (exe, rest);
-            }
-            return (s.Trim('"'), "");
-        }
-
-        var space = s.IndexOfAny([' ', '\t']);
-        return space < 0 ? (s, "") : (s[..space], s[(space + 1)..].TrimStart());
-    }
+    internal static (string Executable, string Arguments) SplitCommandLine(string commandLine) =>
+        CommandApprovalSnapshot.SplitCommandLine(commandLine);
 }

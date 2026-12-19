@@ -1164,9 +1164,11 @@ public partial class MainWindow
     /// Shell command line for the built-in pane. Priority: config.toml
     /// [terminal] shell → PowerShell → %ComSpec% / cmd.
     /// </summary>
-    private string ResolveTerminalShell()
+    private string ResolveTerminalShell() => ResolveTerminalShell(_config);
+
+    private static string ResolveTerminalShell(AppConfig config)
     {
-        var configured = _config.Terminal.Shell;
+        var configured = config.Terminal.Shell;
         if (!string.IsNullOrWhiteSpace(configured))
         {
             return configured;
@@ -1419,7 +1421,8 @@ public partial class MainWindow
     /// the pane and activates the Output tab; the command runs with redirected
     /// output (no separate console window).
     /// </summary>
-    private void RunCommandInTerminal(UserCommand command, IReadOnlyList<FileItem> selection, string cwd)
+    private void RunCommandInTerminal(UserCommand command, CommandApprovalSnapshot snapshot, long generation,
+        IReadOnlyList<FileItem> selection, string cwd)
     {
         if (!IsWebView2RuntimeAvailable())
         {
@@ -1440,11 +1443,18 @@ public partial class MainWindow
         // The xterm page loads asynchronously; activate / output messages sent
         // before it signals "ready" are dropped. Wait for readiness, then switch
         // to the Output tab and stream the command's output there.
-        RunWhenTerminalReady(() => RunCommandCaptured(command, selection, cwd));
+        RunWhenTerminalReady(() => RunCommandCaptured(command, snapshot, generation, selection, cwd));
     }
 
-    private void RunCommandCaptured(UserCommand command, IReadOnlyList<FileItem> selection, string cwd)
+    private void RunCommandCaptured(UserCommand command, CommandApprovalSnapshot snapshot, long generation,
+        IReadOnlyList<FileItem> selection, string cwd)
     {
+        if (!IsCommandAuthorized(command, snapshot, generation))
+        {
+            SetStatus(Loc.T("Command approval required or changed."));
+            return;
+        }
+
         // Keep _suppressShellActivate set while showing command output so a late
         // "ready" focus message can't pull focus back to the Shell tab. It is
         // cleared on the next user-driven open (ToggleTerminalPane) or when the
@@ -1456,7 +1466,7 @@ public partial class MainWindow
         WriteOutputTab($"[90m$ {command.Name}[0m");
 
         var ok = CommandRunner.RunCaptured(
-            command, selection, cwd, ScriptsDirectory(), ResolveTerminalShell(),
+            snapshot, selection, cwd, () => IsCommandAuthorized(command, snapshot, generation),
             onLine: l => Dispatcher.BeginInvoke(() => WriteOutputTab(l)),
             onExit: () => Dispatcher.BeginInvoke(() => WriteOutputTab("")),
             out var error);

@@ -16,41 +16,67 @@ namespace Tfx;
 [SupportedOSPlatform("windows")]
 internal sealed class GitApprovalStore
 {
-    private const int FingerprintLength = 64;
-    private readonly object _gate = new();
-    private readonly string _local;
+    private readonly ApprovalFingerprintStore _store;
 
     public static GitApprovalStore Default { get; } = new(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
     internal GitApprovalStore(string local)
     {
-        _local = local;
+        _store = new ApprovalFingerprintStore(local, "GitTrust");
     }
 
-    public GitTrustSnapshot? FindRemembered(string root)
+    public GitTrustSnapshot? FindRemembered(string root) =>
+        _store.TryRead(root, out var fingerprint) && fingerprint is not null
+            ? new GitTrustSnapshot(root, fingerprint) : null;
+
+    public bool TryRemember(GitTrustSnapshot approval) => _store.TryRemember(approval.Root, approval.Fingerprint);
+
+    public bool TryForget(string root) => _store.TryForget(root);
+}
+
+/// <summary>Private, per-user storage for fingerprint approvals.</summary>
+[SupportedOSPlatform("windows")]
+internal sealed class ApprovalFingerprintStore
+{
+    private const int FingerprintLength = 64;
+    private readonly object _gate = new();
+    private readonly string _local;
+
+    private readonly string _storageName;
+
+    internal ApprovalFingerprintStore(string local, string storageName)
+    {
+        _local = local;
+        _storageName = storageName;
+    }
+
+    public bool TryRead(string root, out string? fingerprint)
     {
         lock (_gate)
         {
+            fingerprint = null;
             try
             {
                 var user = CurrentUser();
                 var directory = GetDirectory(user, create: false);
                 if (directory is null)
-                    return null;
+                    return true;
                 var path = ApprovalPath(directory, root);
-                return IsMissing(path) ? null : new GitTrustSnapshot(root, ReadFingerprint(path, user));
+                if (!IsMissing(path))
+                    fingerprint = ReadFingerprint(path, user);
+                return true;
             }
             catch (Exception ex) when (IsStorageError(ex))
             {
-                return null;
+                return false;
             }
         }
     }
 
-    public bool TryRemember(GitTrustSnapshot approval)
+    public bool TryRemember(string root, string fingerprint)
     {
-        if (!IsFingerprint(approval.Fingerprint))
+        if (!IsFingerprint(fingerprint))
             return false;
 
         lock (_gate)
@@ -60,7 +86,7 @@ internal sealed class GitApprovalStore
             {
                 var user = CurrentUser();
                 var directory = GetDirectory(user, create: true)!;
-                var path = ApprovalPath(directory, approval.Root);
+                var path = ApprovalPath(directory, root);
                 var temporaryPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
                 var fileSecurity = new FileSecurity();
                 fileSecurity.SetOwner(user);
@@ -71,10 +97,10 @@ internal sealed class GitApprovalStore
                            FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, fileSecurity))
                 {
                     ownedTemporaryPath = temporaryPath;
-                    stream.Write(Encoding.ASCII.GetBytes(approval.Fingerprint));
+                    stream.Write(Encoding.ASCII.GetBytes(fingerprint));
                     stream.Flush(flushToDisk: true);
                 }
-                if (ReadFingerprint(temporaryPath, user) != approval.Fingerprint ||
+                if (ReadFingerprint(temporaryPath, user) != fingerprint ||
                     GetDirectory(user, create: false) != directory)
                 {
                     return false;
@@ -139,6 +165,35 @@ internal sealed class GitApprovalStore
         }
     }
 
+    public bool TryForgetAll()
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var user = CurrentUser();
+                var directory = GetDirectory(user, create: false);
+                if (directory is null)
+                    return true;
+                foreach (var path in Directory.EnumerateFileSystemEntries(directory, "*.trust"))
+                {
+                    if (!IsFingerprint(Path.GetFileNameWithoutExtension(path)) ||
+                        GetDirectory(user, create: false) != directory)
+                    {
+                        return false;
+                    }
+                    ReadFingerprint(path, user);
+                    File.Delete(path);
+                }
+                return true;
+            }
+            catch (Exception ex) when (IsStorageError(ex))
+            {
+                return false;
+            }
+        }
+    }
+
     private static SecurityIdentifier CurrentUser()
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -147,7 +202,7 @@ internal sealed class GitApprovalStore
 
     private static string ApprovalPath(string directory, string root)
     {
-        // The repository path is an exact key. Do not traverse it or use it as a storage path.
+        // The approval key is exact. Do not traverse it or use it as a storage path.
         return Path.Combine(directory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root))) + ".trust");
     }
 
@@ -157,7 +212,7 @@ internal sealed class GitApprovalStore
         if (local.Length < 3 || !char.IsAsciiLetter(local[0]) || local[1] != ':' || local[2] != '\\' ||
             new DriveInfo(local[..3]).DriveType != DriveType.Fixed || Path.GetFullPath(local) != local)
         {
-            throw new IOException("Git approval storage must be on a local fixed drive.");
+            throw new IOException("Approval storage must be on a local fixed drive.");
         }
 
         var ancestors = new Stack<string>();
@@ -177,7 +232,7 @@ internal sealed class GitApprovalStore
         RequireOrdinaryDirectory(applicationDirectory);
         RequireProtectedParent(applicationDirectory, user);
 
-        var storageDirectory = Path.Combine(applicationDirectory, "GitTrust");
+        var storageDirectory = Path.Combine(applicationDirectory, _storageName);
         if (IsMissing(storageDirectory))
         {
             if (!create)
@@ -199,20 +254,20 @@ internal sealed class GitApprovalStore
     {
         var file = new FileInfo(path);
         if ((file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
-            throw new IOException("Git approval is not an ordinary file.");
+            throw new IOException("Approval is not an ordinary file.");
         RequirePrivateAccess(file.GetAccessControl(), user);
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (!GetFileInformationByHandle(stream.SafeFileHandle, out var info) ||
             info.NumberOfLinks != 1 || (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
             stream.Length != FingerprintLength)
         {
-            throw new IOException("Invalid Git approval file.");
+            throw new IOException("Invalid approval file.");
         }
         var bytes = new byte[FingerprintLength];
         stream.ReadExactly(bytes);
         var fingerprint = Encoding.ASCII.GetString(bytes);
         if (stream.ReadByte() != -1 || !IsFingerprint(fingerprint))
-            throw new IOException("Invalid Git approval fingerprint.");
+            throw new IOException("Invalid approval fingerprint.");
         return fingerprint;
     }
 
@@ -222,13 +277,13 @@ internal sealed class GitApprovalStore
     private static void RequirePrivateAccess(FileSystemSecurity security, SecurityIdentifier user)
     {
         if (!user.Equals(security.GetOwner(typeof(SecurityIdentifier))))
-            throw new UnauthorizedAccessException("Git approval storage has an unexpected owner.");
+            throw new UnauthorizedAccessException("Approval storage has an unexpected owner.");
         if (new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl is null)
-            throw new UnauthorizedAccessException("Git approval storage must have an access control list.");
+            throw new UnauthorizedAccessException("Approval storage must have an access control list.");
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (rule.AccessControlType == AccessControlType.Allow && !user.Equals(rule.IdentityReference))
-                throw new UnauthorizedAccessException("Git approval storage is accessible to another account.");
+                throw new UnauthorizedAccessException("Approval storage is accessible to another account.");
         }
     }
 
@@ -241,7 +296,7 @@ internal sealed class GitApprovalStore
 
         if (!IsTrusted(security.GetOwner(typeof(SecurityIdentifier))) ||
             new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0).DiscretionaryAcl is null)
-            throw new UnauthorizedAccessException("Git approval storage parent has unexpected access control.");
+            throw new UnauthorizedAccessException("Approval storage parent has unexpected access control.");
 
         const FileSystemRights mutation = FileSystemRights.WriteData | FileSystemRights.AppendData |
             FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles |
@@ -252,14 +307,14 @@ internal sealed class GitApprovalStore
             if (rule.AccessControlType == AccessControlType.Allow && (rule.FileSystemRights & mutation) != 0 &&
                 (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0 &&
                 !IsTrusted(rule.IdentityReference))
-                throw new UnauthorizedAccessException("Git approval storage parent is writable by another account.");
+                throw new UnauthorizedAccessException("Approval storage parent is writable by another account.");
         }
     }
 
     private static void RequireOrdinaryDirectory(string path)
     {
         if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-            throw new IOException("Git approval storage must use ordinary directories.");
+            throw new IOException("Approval storage must use ordinary directories.");
     }
 
     private static bool IsMissing(string path)

@@ -500,6 +500,12 @@ Directories, zip navigation, and archive-internal files keep their existing tfx 
 
 ### `[[commands]]`
 
+Before a user-defined command runs for the first time, review it and choose either approval for this session or approval remembered across restarts. Cancel prevents execution. The same check applies to both context-menu and keyboard shortcut execution. Approval is tied to the command definition and effective execution settings; changes require approval again. Use **User command approvals** in the settings menu to revoke individual approvals or all approvals, including those for removed commands. Session approvals held in other tfx instances are not revoked.
+
+Remembered approvals are stored per Windows user under `%LOCALAPPDATA%\Tfx\CommandTrust`. An approved command runs with the current Windows user's permissions and approval also covers future selections and working directories. External programs and scripts, and the executable selected through `PATH`, can change after approval; approve only commands and referenced files you trust. This approval is separate from Git status approval.
+
+If a saved approval cannot be removed, execution is blocked in the current instance, but the record may remain after restart. If another instance revokes and then reapproves the same command, a pending execution that did not check between those operations may not detect the revocation.
+
 User-defined commands shown in the file-pane context menu. Each entry runs an external program (fire-and-forget — tfx does not capture output or wait), which makes any installed interpreter (PowerShell, cmd, Git Bash, Python, …) usable without an embedded scripting runtime. A command appears in the menu only when the current selection matches all of its filters.
 
 ```toml

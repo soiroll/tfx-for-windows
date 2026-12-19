@@ -312,6 +312,7 @@ public partial class MainWindow
         var editorSettings = new MenuItem { Header = Loc.T("Editor Settings...") };
         editorSettings.Click += (_, _) => OpenEditorSettings();
         menu.Items.Add(editorSettings);
+        menu.Items.Add(CreateCommandApprovalMenu());
 
         AddUserCommandMenuItems(menu, selection);
 
@@ -405,7 +406,6 @@ public partial class MainWindow
     {
         var dir = System.IO.Path.Combine(
             System.IO.Path.GetDirectoryName(_configPath) ?? ".", "scripts");
-        try { System.IO.Directory.CreateDirectory(dir); } catch { }
         return dir;
     }
 
@@ -446,12 +446,15 @@ public partial class MainWindow
     private void ExecuteUserCommand(UserCommand command, IReadOnlyList<FileItem> selection)
     {
         var cwd = GetCurrentPath(_activeGrid);
-        if (command.Terminal)
+        if (!TryApproveCommand(command, out var snapshot, out var generation))
+            return;
+
+        if (snapshot.Terminal)
         {
-            RunCommandInTerminal(command, selection, cwd);
+            RunCommandInTerminal(command, snapshot, generation, selection, cwd);
             return;
         }
-        if (!CommandRunner.Run(command, selection, cwd, ScriptsDirectory(), ResolveTerminalShell(), out var error))
+        if (!CommandRunner.Run(snapshot, selection, cwd, () => IsCommandAuthorized(command, snapshot, generation), out var error))
         {
             SetStatus(Loc.F("Command failed: {0}", error ?? command.Name));
         }
