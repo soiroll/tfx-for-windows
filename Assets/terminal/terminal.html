@@ -221,9 +221,22 @@
       });
     });
 
-    // Interactive input → host (output terminal is read-only, no onData wiring).
+    // The bundled xterm's CoreService fires onUserInput immediately before
+    // onData for keyboard, mouse and paste input. Automatic focus reports
+    // also use onData, but must not cancel a pending WSL path drop when it
+    // focuses the shell. Fall back to treating all data as input if the
+    // internal event is unavailable in a different xterm version.
+    var coreService = terms.shell._core && terms.shell._core.coreService;
+    var canIdentifyUserInput = coreService && typeof coreService.onUserInput === "function";
+    var userInput = false;
+    if (canIdentifyUserInput) {
+      coreService.onUserInput(function () { userInput = true; });
+    }
     terms.shell.onData(function (data) {
-      post({ type: "input", dataB64: bytesToB64(data) });
+      var focusReport = canIdentifyUserInput && !userInput &&
+        (data === "\x1b[I" || data === "\x1b[O");
+      userInput = false;
+      post({ type: focusReport ? "focusReport" : "input", dataB64: bytesToB64(data) });
     });
     terms.shell.onResize(function (size) {
       post({ type: "resize", cols: size.cols, rows: size.rows });
@@ -355,6 +368,7 @@
   document.getElementById("tabs").addEventListener("click", function (e) {
     var t = e.target && e.target.getAttribute && e.target.getAttribute("data-target");
     if (t) {
+      if (t === "output" && activeTab !== t) { post({ type: "outputActivated" }); }
       activate(t);
       if (t === "shell") { requestShell(); }
     }

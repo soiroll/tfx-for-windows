@@ -9,7 +9,7 @@ const html = readFileSync(join(__dirname, '../Assets/terminal/terminal.html'), '
 const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
 
 // Exercise the bundled page's own handlers with a minimal xterm/WebView mock.
-function createPage() {
+function createPage(realShell) {
   const messages = [];
   const copies = [];
   const terminals = [];
@@ -35,6 +35,16 @@ function createPage() {
       this.selection = '';
       this.cols = 80;
       this.rows = 24;
+      if (realShell && !options.disableStdin) {
+        this._core = realShell._core;
+        this.onData = callback => realShell.onData(callback);
+        this.focus = () => {
+          this.focuses++;
+          // Exercise the bundled xterm focus-report implementation without a DOM.
+          this._core.element = { classList: { contains: () => true } };
+          this._core._reportFocus();
+        };
+      }
       terminals.push(this);
     }
     loadAddon() {}
@@ -152,4 +162,44 @@ test('Initialization and tab updates respect focus; padding clicks focus the ter
   assert.equal(output.focuses, 1);
   page.host({ type: 'focusActive' });
   assert.equal(output.focuses, 2);
+});
+
+test('Drop focus reports remain distinct from user input with identical bytes', () => {
+  const context = { self: {}, setTimeout, clearTimeout };
+  runInNewContext(readFileSync(join(__dirname, '../Assets/terminal/xterm.js'), 'utf8'), context);
+  const realShell = new context.self.Terminal();
+  const page = createPage(realShell);
+  const core = realShell._core;
+  core.coreService.decPrivateModes.sendFocus = true;
+
+  // The WSL path drop sends this host message while translation is in flight.
+  page.host({ type: 'focus' });
+  core.element = { classList: { contains: () => false } };
+  core._reportFocus();
+  core.textarea = { value: '' };
+  realShell.paste('\x1b[I');
+  realShell.paste('\x1b[O');
+  core.coreService.triggerDataEvent('\x1b[0n');
+  assert.deepEqual(page.messages, [
+    { type: 'focusReport', dataB64: 'G1tJ' },
+    { type: 'focusReport', dataB64: 'G1tP' },
+    { type: 'input', dataB64: 'G1tJ' },
+    { type: 'input', dataB64: 'G1tP' },
+    { type: 'input', dataB64: 'G1swbg==' }
+  ]);
+});
+
+test('Missing xterm user-input event keeps all data as normal input', () => {
+  const page = createPage();
+  page.terminals[0].data('\x1b[I');
+  assert.deepEqual(page.messages, [{ type: 'input', dataB64: 'G1tJ' }]);
+});
+
+test('Switching to Output explicitly reports the tab change even without focus reporting', () => {
+  const page = createPage();
+  const tabs = page.element('tabs');
+  const outputClick = { target: { getAttribute: () => 'output' } };
+  tabs.click(outputClick);
+  tabs.click(outputClick);
+  assert.deepEqual(page.messages, [{ type: 'outputActivated' }]);
 });

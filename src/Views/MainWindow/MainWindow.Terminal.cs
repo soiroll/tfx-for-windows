@@ -382,12 +382,17 @@ public partial class MainWindow
                 StartOrResizePty("resize");
                 break;
             case "input":
+            case "focusReport":
                 if (!string.IsNullOrEmpty(msg.dataB64) && _terminalPty is not null)
                 {
                     try
                     {
                         var bytes = Convert.FromBase64String(msg.dataB64);
-                        _terminalDropGeneration++;
+                        if (msg.type != "focusReport" ||
+                            !(bytes.AsSpan().SequenceEqual("\u001b[I"u8) || bytes.AsSpan().SequenceEqual("\u001b[O"u8)))
+                        {
+                            _terminalDropGeneration++;
+                        }
                         _terminalPty.WriteBytes(bytes);
                     }
                     catch { }
@@ -411,6 +416,9 @@ public partial class MainWindow
                 _terminalCols = (short)Math.Clamp(msg.cols, 1, 1000);
                 _terminalRows = (short)Math.Clamp(msg.rows, 1, 1000);
                 StartOrResizePty("shellActivated");
+                break;
+            case "outputActivated":
+                _terminalDropGeneration++;
                 break;
             case "focusFiles":
                 // The user pressed the focusFilePane shortcut inside the terminal.
@@ -1437,6 +1445,7 @@ public partial class MainWindow
         // "ready" focus message can't pull focus back to the Shell tab. It is
         // cleared on the next user-driven open (ToggleTerminalPane) or when the
         // user clicks the Shell tab.
+        _terminalDropGeneration++;
         PostToTerminal(new { type = "activate", target = "output", focus = _terminalPaneOpen && IsFocusInTerminal() });
 
         // Header line so successive runs are distinguishable in the Output tab.
