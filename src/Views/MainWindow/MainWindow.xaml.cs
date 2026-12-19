@@ -953,41 +953,44 @@ public partial class MainWindow : Window
         }
     }
 
+    private readonly Dictionary<Pane, (string Path, int Count)> _hiddenCounts = new();
+
     private void UpdateStatus()
     {
-        var grid = _activeGrid;
-        var path = GetCurrentPath(grid);
+        UpdatePaneFooter(Pane.Left);
+        UpdatePaneFooter(Pane.Right);
+        SetStatus(IsSearchStatusShown ? BuildSearchStatusText() : "");
+    }
 
-        // While the active pane shows subfolder-search results, the status
-        // line is owned by the search summary (elapsed / scanned / matched).
-        // Every caller of UpdateStatus (selection change, refresh, ...) goes
-        // through here, so the two never interleave.
-        if (IsSearchStatusShown)
+    private void UpdatePaneFooter(Pane pane)
+    {
+        var path = PathOf(pane);
+        var footer = pane == Pane.Left ? LeftPaneStatusText : RightPaneStatusText;
+        var visibleCount = ItemsOf(pane).Count(i => !i.IsParent);
+        var hiddenCount = !IsPaneInSearchMode(pane) && _hiddenCounts.TryGetValue(pane, out var counts)
+            && string.Equals(counts.Path, path, StringComparison.OrdinalIgnoreCase)
+            ? counts.Count : 0;
+        var selected = (_settings.ViewMode == ViewMode.Icons
+            ? IconViewOf(pane).SelectedItems.OfType<FileItem>()
+            : SelectedItems(GridOf(pane))).Where(i => !i.IsParent).ToList();
+        var totalSize = selected.Where(i => !i.IsDirectory).Sum(i => i.Size);
+        var sizeText = totalSize > 0 ? $" ({FileItem.FormatSize(totalSize)})" : "";
+        var selection = selected.Count == 0
+            ? Loc.T("No selection")
+            : Loc.F("{0} selected{1}", selected.Count, sizeText);
+        var branch = GetDisplayBranch(pane);
+        var fields = new[]
         {
-            SetStatus(BuildSearchStatusText());
-            FreeSpaceText.Text = GetFreeSpaceText(path);
-            return;
-        }
-
-        var source = ItemsOf(PaneOf(grid));
-        var totalCount = source.Count(i => !i.IsParent);
-        var selected = ActiveSelectedItems().Where(i => !i.IsParent).ToList();
-
-        if (selected.Count == 0)
-        {
-            SetStatus(Loc.F("{0}  {1} items", path, totalCount));
-        }
-        else
-        {
-            var totalSize = selected.Where(i => !i.IsDirectory).Sum(i => i.Size);
-            var sizeText = totalSize > 0 ? $" ({FileItem.FormatSize(totalSize)})" : "";
-            SetStatus(Loc.F("{0}  {1} of {2} selected{3}", path, selected.Count, totalCount, sizeText));
-        }
-
-        FreeSpaceText.Text = GetFreeSpaceText(path);
+            Loc.F("{0} of {1} items", visibleCount, visibleCount + hiddenCount),
+            GetFreeSpaceText(path),
+            string.IsNullOrEmpty(branch) ? "" : "⎇ " + branch,
+            selection
+        };
+        footer.Text = string.Join("  |  ", fields.Where(field => field.Length > 0));
     }
 
     private static readonly Dictionary<string, (string Text, DateTime FetchedAt)> _freeSpaceCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _freeSpacePending = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan FreeSpaceCacheTtl = TimeSpan.FromSeconds(5);
 
     private string GetFreeSpaceText(string path)
@@ -1013,7 +1016,10 @@ public partial class MainWindow : Window
 
             // Show the cached (possibly stale) value immediately, refresh in background.
             var staleText = cached.Text ?? "";
-            _ = RefreshFreeSpaceAsync(root);
+            if (_freeSpacePending.Add(root))
+            {
+                _ = RefreshFreeSpaceAsync(root);
+            }
             return staleText;
         }
         catch
@@ -1035,7 +1041,7 @@ public partial class MainWindow : Window
                     {
                         return "";
                     }
-                    return Loc.F("{0}  {1} free of {2}", drive.Name, FileItem.FormatSize(drive.AvailableFreeSpace), FileItem.FormatSize(drive.TotalSize));
+                    return Loc.F("{0} free", FileItem.FormatSize(drive.AvailableFreeSpace));
                 }
                 catch
                 {
@@ -1044,15 +1050,15 @@ public partial class MainWindow : Window
             });
 
             _freeSpaceCache[root] = (fetched, DateTime.UtcNow);
-            // Repaint the status bar if the active pane still points at the same root.
-            var currentRoot = Path.GetPathRoot(GetCurrentPath(_activeGrid));
-            if (string.Equals(currentRoot, root, StringComparison.OrdinalIgnoreCase))
-            {
-                FreeSpaceText.Text = fetched;
-            }
+            UpdatePaneFooter(Pane.Left);
+            UpdatePaneFooter(Pane.Right);
         }
         catch
         {
+        }
+        finally
+        {
+            _freeSpacePending.Remove(root);
         }
     }
 

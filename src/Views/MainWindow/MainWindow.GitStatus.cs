@@ -43,6 +43,7 @@ public partial class MainWindow
     private void RefreshGitStatusForPane(Pane pane)
     {
         var path = PathOf(pane);
+        _ = RefreshDisplayBranchAsync(pane);
         var approval = FindGitApproval(path);
 
         if (approval is null)
@@ -345,17 +346,31 @@ public partial class MainWindow
         return rest == "." ? "" : rest.Replace('\\', '/');
     }
 
+    private readonly Dictionary<Pane, (string Path, string? Branch)> _displayBranches = new();
+    private readonly Dictionary<Pane, int> _branchReadGeneration = new();
+
+    private string? GetDisplayBranch(Pane pane) =>
+        _displayBranches.TryGetValue(pane, out var entry) &&
+        string.Equals(entry.Path, PathOf(pane), StringComparison.OrdinalIgnoreCase)
+            ? entry.Branch ?? GetGitStatus(pane)?.Branch
+            : GetGitStatus(pane)?.Branch;
+
+    private async Task RefreshDisplayBranchAsync(Pane pane)
+    {
+        var path = PathOf(pane);
+        var generation = _branchReadGeneration.GetValueOrDefault(pane) + 1;
+        _branchReadGeneration[pane] = generation;
+        var branch = await Task.Run(() => GitTrustSnapshot.ReadBranch(path));
+        if (_branchReadGeneration[pane] != generation || PathOf(pane) != path)
+            return;
+        _displayBranches[pane] = (path, branch);
+        UpdatePaneFooter(pane);
+    }
+
     private void UpdateGitBranchText()
     {
-        var status = GetGitStatus(ActivePane);
-        if (status?.Branch is { Length: > 0 } branch)
-        {
-            GitBranchText.Text = "⎇ " + branch;
-        }
-        else
-        {
-            GitBranchText.Text = "";
-        }
+        UpdatePaneFooter(Pane.Left);
+        UpdatePaneFooter(Pane.Right);
     }
 
     // ---- Git-root watcher: refresh badges on repo-wide changes ----
@@ -408,6 +423,8 @@ public partial class MainWindow
 
         Activated += (_, _) =>
         {
+            _ = RefreshDisplayBranchAsync(Pane.Left);
+            _ = RefreshDisplayBranchAsync(Pane.Right);
             if (_leftGitRefreshPending || GetGitRoot(Pane.Left) is not null || FindGitApproval(PathOf(Pane.Left)) is not null)
             {
                 _leftGitRefreshPending = false;

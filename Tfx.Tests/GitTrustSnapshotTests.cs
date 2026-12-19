@@ -24,6 +24,32 @@ public class GitTrustSnapshotTests
             email = test@example.invalid
         """ + "\n";
 
+    [Theory]
+    [InlineData("ref: refs/heads/main\n", "main")]
+    [InlineData("ref: refs/heads/feature/test\r\n", "feature/test")]
+    [InlineData("0123456789012345678901234567890123456789\n", "HEAD (0123456)")]
+    [InlineData("ref: refs/heads/main\nextra", null)]
+    [InlineData("ref: refs/heads/\n", null)]
+    public void ReadBranch_ReadsOnlyHeadMetadata(string head, string? expected)
+    {
+        using var repo = new TestRepository();
+        File.WriteAllText(Path.Combine(repo.Metadata.FullName, "HEAD"), head);
+        // Even a config rejected for Git execution has display-only HEAD metadata.
+        File.AppendAllText(repo.Config, "[include]\npath = other\n");
+        Assert.Equal(expected, GitTrustSnapshot.ReadBranch(repo.Root.CreateSubdirectory("nested").FullName));
+    }
+
+    [Fact]
+    public void ReadBranch_DoesNotFollowWorktreePointerOrReadOversizedHead()
+    {
+        using var repo = new TestRepository();
+        var nested = repo.Root.CreateSubdirectory("nested");
+        File.WriteAllText(Path.Combine(nested.FullName, ".git"), "gitdir: ../.git");
+        Assert.Null(GitTrustSnapshot.ReadBranch(nested.FullName));
+        File.WriteAllText(Path.Combine(repo.Metadata.FullName, "HEAD"), "ref: refs/heads/" + new string('x', 4096));
+        Assert.Null(GitTrustSnapshot.ReadBranch(repo.Root.FullName));
+    }
+
     [Fact]
     public void Capture_IdentifiesRootAndConfigContent()
     {

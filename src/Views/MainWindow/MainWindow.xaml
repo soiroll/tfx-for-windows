@@ -230,9 +230,7 @@
             </StatusBarItem>
             <StatusBarItem DockPanel.Dock="Right">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock x:Name="GitBranchText" Margin="0,0,12,0" />
-                    <TextBlock x:Name="FreeSpaceText" Margin="0,0,12,0" />
-                    <TextBlock x:Name="VersionStatusText" Margin="0,0,8,0" />
+                    <TextBlock x:Name="VersionStatusText" Margin="0,0,12,0" />
                 </StackPanel>
             </StatusBarItem>
         </StatusBar>
@@ -327,6 +325,10 @@
                             </ItemsControl.ItemsPanel>
                         </ItemsControl>
                         <local:PathBar x:Name="LeftPathBar" DockPanel.Dock="Top" Margin="6,6,6,4" PathRequested="LeftPathBar_PathRequested" />
+                        <TextBlock x:Name="LeftPaneStatusText" DockPanel.Dock="Bottom"
+                                   Foreground="{DynamicResource TfxMuted}" FontSize="12"
+                                   Margin="6,3" TextWrapping="Wrap"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         <Grid>
                         <DataGrid x:Name="LeftGrid" ItemsSource="{Binding LeftItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" CanUserResizeColumns="True">
                             <DataGrid.Columns>
@@ -419,6 +421,10 @@
                             </ItemsControl.ItemsPanel>
                         </ItemsControl>
                         <local:PathBar x:Name="RightPathBar" DockPanel.Dock="Top" Margin="6,6,6,4" PathRequested="RightPathBar_PathRequested" />
+                        <TextBlock x:Name="RightPaneStatusText" DockPanel.Dock="Bottom"
+                                   Foreground="{DynamicResource TfxMuted}" FontSize="12"
+                                   Margin="6,3" TextWrapping="Wrap"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         <Grid>
                         <DataGrid x:Name="RightGrid" ItemsSource="{Binding RightItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" CanUserResizeColumns="True">
                             <DataGrid.Columns>

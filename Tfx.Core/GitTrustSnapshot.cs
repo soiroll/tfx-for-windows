@@ -91,6 +91,58 @@ public sealed record GitTrustSnapshot(string Root, string Fingerprint)
         }
     }
 
+    // Display-only metadata. No Git executable, config interpretation or
+    // following of worktree pointers is needed to read a symbolic HEAD.
+    public static string? ReadBranch(string? path)
+    {
+        try
+        {
+            if (path is null || ArchivePath.Contains(path) ||
+                GitWorkingTree.NormalizeRoot(path) is not { } fullPath ||
+                !IsLocalPath(fullPath) || !IsPlainDirectoryChain(fullPath) ||
+                FindMarkerRoot(fullPath) is not { } root)
+                return null;
+
+            var metadata = Path.Combine(root, ".git");
+            var head = Path.Combine(metadata, "HEAD");
+            if (!IsPlainDirectory(metadata) || !IsPlainFile(head))
+                return null;
+
+            var rootIdentity = GetIdentity(root, directory: true);
+            var metadataIdentity = GetIdentity(metadata, directory: true);
+            var headIdentity = GetIdentity(head, directory: false);
+            using var stream = new FileStream(head, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (OperatingSystem.IsWindows() && GetWindowsIdentity(stream.SafeFileHandle, directory: false) != headIdentity)
+                return null;
+            if (stream.Length is <= 0 or > 4096)
+                return null;
+
+            var bytes = new byte[(int)stream.Length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1 ||
+                !IsPlainDirectoryChain(fullPath) || FindMarkerRoot(fullPath) != root ||
+                GetIdentity(root, directory: true) != rootIdentity ||
+                GetIdentity(metadata, directory: true) != metadataIdentity ||
+                GetIdentity(head, directory: false) != headIdentity)
+                return null;
+
+            var text = StrictUtf8.GetString(bytes).TrimEnd('\r', '\n');
+            const string prefix = "ref: refs/heads/";
+            if (!text.StartsWith(prefix, StringComparison.Ordinal))
+                return (text.Length is 40 or 64) && text.All(char.IsAsciiHexDigit)
+                    ? "HEAD (" + text[..7] + ")" : null;
+            var branch = text[prefix.Length..];
+            return branch.Length > 0 && !branch.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) ||
+                char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)
+                ? branch : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                   or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
     private static string? FindMarkerRoot(string path)
     {
         // Any marker, including a dangling link or a worktree pointer, blocks

@@ -11,16 +11,17 @@ internal sealed record DirectoryLoadOptions(
 
 internal static class DirectoryLoader
 {
-    public static List<FileItem> Load(string path, DirectoryLoadOptions options, CancellationToken cancellationToken)
+    public static (List<FileItem> Items, int HiddenCount) Load(string path, DirectoryLoadOptions options, CancellationToken cancellationToken)
     {
         using var _ = PerformanceTrace.Begin($"DirectoryLoader.Load({Path.GetFileName(path)})");
 
         if (ArchivePath.TryParse(path, out var archiveFile, out var innerPath))
         {
-            return ArchiveBrowser.Load(archiveFile, innerPath, options, cancellationToken);
+            return (ArchiveBrowser.Load(archiveFile, innerPath, options, cancellationToken), 0);
         }
 
         var items = new List<FileItem>();
+        var hiddenCount = 0;
 
         var parent = Directory.GetParent(path);
         if (parent is not null)
@@ -46,6 +47,7 @@ internal static class DirectoryLoader
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!options.ShowHidden && FsHelpers.IsHidden(entry))
                 {
+                    hiddenCount++;
                     continue;
                 }
 
@@ -86,6 +88,6 @@ internal static class DirectoryLoader
             items.Add(FileItem.FromFile(file, options.LoadSmallIcons, options.LoadLargeIcons, options.IncludeOwner, fileTypes));
         }
 
-        return items;
+        return (items, hiddenCount);
     }
 }

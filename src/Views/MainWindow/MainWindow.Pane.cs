@@ -72,6 +72,10 @@ public partial class MainWindow
         UpdateGitBranchText();
         SyncPinnedSelectionToActivePane();
         SyncDiskSelectionToActivePane();
+        if (paneChanged)
+        {
+            UpdateStatus();
+        }
     }
 
     private static void SetPaneBorderThickness(Border border, bool active)

@@ -94,7 +94,7 @@ public partial class MainWindow
 
         try
         {
-            var items = await Task.Run(() => DirectoryLoader.Load(path, options, token), token);
+            var (items, hiddenCount) = await Task.Run(() => DirectoryLoader.Load(path, options, token), token);
             if (token.IsCancellationRequested || !string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
             {
                 return;
@@ -103,6 +103,7 @@ public partial class MainWindow
             // Single Reset swap: with a column sort active, per-item Add would
             // sorted-insert into the ListCollectionView (O(n²) for the folder)
             // and invalidate the view once per row.
+            _hiddenCounts[pane] = (path, hiddenCount);
             target.ReplaceAll(items);
 
             ApplyPendingSelection(grid, pane);

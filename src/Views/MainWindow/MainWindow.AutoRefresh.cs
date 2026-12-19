@@ -59,6 +59,11 @@ public partial class MainWindow
             {
                 return;
             }
+            _ = RefreshDisplayBranchAsync(Pane.Left);
+            if (RightPaneColumn.Width.Value > 0)
+            {
+                _ = RefreshDisplayBranchAsync(Pane.Right);
+            }
             // Only run periodic refresh when the FileSystemWatcher is not available
             // for that pane (network share, archive, FSW failure). When FSW is healthy
             // it already covers external changes, and polling is redundant.
@@ -335,12 +340,12 @@ public partial class MainWindow
             LoadLargeIcons: false,
             IncludeOwner: IsFileColumnVisible("Owner"));
 
-        List<FileItem>? newItems;
+        (List<FileItem> Items, int HiddenCount)? result;
         try
         {
             // Run Directory.Exists on the background thread along with the
             // enumeration — both can stall on a slow / offline network share.
-            newItems = await Task.Run(() =>
+            result = await Task.Run<(List<FileItem> Items, int HiddenCount)?>(() =>
             {
                 if (!Directory.Exists(path))
                 {
@@ -354,7 +359,7 @@ public partial class MainWindow
             return;
         }
 
-        if (newItems is null)
+        if (result is null)
         {
             return;
         }
@@ -369,6 +374,12 @@ public partial class MainWindow
             return;
         }
 
+        var (newItems, hiddenCount) = result.Value;
+        if (options.ShowHidden != ShowHidden)
+        {
+            return;
+        }
+        _hiddenCounts[pane] = (path, hiddenCount);
         DiffApply(target, newItems);
         // The FOLDERS tree has no watcher of its own: mirror the subfolder set
         // this refresh just observed onto the realized tree node.
