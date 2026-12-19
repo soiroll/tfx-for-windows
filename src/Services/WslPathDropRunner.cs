@@ -22,14 +22,16 @@ internal static class WslPathDropRunner
         esac
         printf '%s\n' "$shell"
         for path do
-            /usr/bin/wslpath -a -u "$path" || exit 1
+            case "$path" in
+                /*) printf '%s\n' "$path" ;;
+                *) /usr/bin/wslpath -a -u "$path" || exit 1 ;;
+            esac
         done
         """;
 
     internal static async Task<string> TranslateAsync(WslPathDrop session, string[] paths)
     {
-        if (paths.Any(path => !WslPathDrop.IsDrivePath(path)))
-            throw new ArgumentException("WSL path drops require absolute Windows drive paths.");
+        paths = session.PreparePaths(paths);
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var info = new ProcessStartInfo(SystemWsl)

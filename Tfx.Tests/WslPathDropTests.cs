@@ -7,6 +7,41 @@ public class WslPathDropTests
     private const string SystemWsl = @"C:\Windows\System32\wsl.exe";
 
     [Fact]
+    public void PreparesMixedDriveAndWslPaths()
+    {
+        var session = new WslPathDrop("Ubuntu", null, null);
+        Assert.Equal(new[] { @"E:\file.txt", "/home/Sam's 日本語.txt", "/" },
+            session.PreparePaths(new[] { @"E:\file.txt", @"\\wsl.localhost\ubuntu\home\Sam's 日本語.txt", @"\\wsl$\Ubuntu\" }));
+    }
+
+    [Theory]
+    [InlineData(@"\\wsl.localhost\Ubuntu", "/")]
+    [InlineData(@"\\wsl$\Ubuntu\home\a & b", "/home/a & b")]
+    [InlineData(@"\\WSL.LOCALHOST\UBUNTU\home\", "/home/")]
+    [InlineData("\\\\wsl$\\Ubuntu\\home\\\"$()`!.txt", "/home/\"$()`!.txt")]
+    public void PreparesWslUncPaths(string path, string expected)
+    {
+        Assert.Equal(new[] { expected }, new WslPathDrop("Ubuntu", null, null).PreparePaths(new[] { path }));
+    }
+
+    [Theory]
+    [InlineData(@"\\wsl$\Other\home")]
+    [InlineData(@"\\wsl$\Ubuntu-22.04\home")]
+    [InlineData(@"\\server\Ubuntu\home")]
+    [InlineData(@"\\?\UNC\wsl$\Ubuntu\home")]
+    [InlineData(@"/home/file")]
+    [InlineData(@"\\wsl$\Ubuntu\..\home")]
+    [InlineData(@"\\wsl$\Ubuntu\home\\file")]
+    [InlineData(@"\\wsl$\Ubuntu\home\\")]
+    [InlineData(@"\\wsl$\Ubuntu\home/file")]
+    [InlineData("\\\\wsl$\\Ubuntu\\bad\nname")]
+    public void RejectsUnsupportedPathsInMixedSelection(string path)
+    {
+        var session = new WslPathDrop("Ubuntu", null, null);
+        Assert.Throws<ArgumentException>(() => session.PreparePaths(new[] { @"C:\ok", path }));
+    }
+
+    [Fact]
     public void ParsesConfiguredUbuntuWithZshDefault()
     {
         var session = WslPathDrop.Parse("wsl.exe -d Ubuntu-22.04 --cd /mnt/e/", SystemWsl, out var launch);

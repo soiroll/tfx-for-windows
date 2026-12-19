@@ -1368,9 +1368,13 @@ public partial class MainWindow
             return;
         }
 
-        if (paths.Any(path => !WslPathDrop.IsDrivePath(path)))
+        try
         {
-            SetStatus(Loc.T("WSL path drops require absolute Windows drive paths."));
+            wsl.PreparePaths(paths);
+        }
+        catch (ArgumentException ex)
+        {
+            SetStatus(Loc.T(ex.Message));
             return;
         }
 

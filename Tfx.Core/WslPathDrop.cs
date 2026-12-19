@@ -115,6 +115,32 @@ public sealed record WslPathDrop(string Distribution, string? User, string? Work
         path[2] == '\\' && !path.Any(char.IsControl) &&
         path.AsSpan(2).IndexOfAny(":*?<>|\"") < 0;
 
+    public string[] PreparePaths(IEnumerable<string> paths)
+    {
+        var result = new List<string>();
+        foreach (var path in paths)
+        {
+            if (IsDrivePath(path))
+            {
+                result.Add(path);
+                continue;
+            }
+
+            var parts = path.Split('\\');
+            if (parts.Length < 4 || parts[0].Length != 0 || parts[1].Length != 0 ||
+                !(parts[2].Equals("wsl.localhost", StringComparison.OrdinalIgnoreCase) ||
+                  parts[2].Equals("wsl$", StringComparison.OrdinalIgnoreCase)) ||
+                !parts[3].Equals(Distribution, StringComparison.OrdinalIgnoreCase) ||
+                path.Any(char.IsControl) ||
+                parts.Skip(4).Any(part => part is "." or ".." || part.Contains('/')) ||
+                parts.Skip(4).SkipLast(1).Any(string.IsNullOrEmpty))
+                throw new ArgumentException("WSL path drops require absolute Windows drive paths or paths in the configured WSL distribution.");
+
+            result.Add("/" + string.Join("/", parts.Skip(4)));
+        }
+        return result.ToArray();
+    }
+
     public static bool IsSupportedShell(string shell) =>
         shell is "/bin/bash" or "/usr/bin/bash" or "/bin/sh" or "/usr/bin/sh" or "/bin/zsh" or "/usr/bin/zsh";
 
