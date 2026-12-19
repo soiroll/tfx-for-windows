@@ -283,8 +283,8 @@ geometry = "1200x800+100+50"
 
 Git status is disabled by default. Open a repository and choose an approval mode from the file-list context menu under **Git status**.
 
-- **Allow Git status for this session...** — approval expires when tfx closes.
-- **Remember Git status approval...** — saves the fingerprint in the current user's private `%LOCALAPPDATA%\Tfx\GitTrust` directory.
+- **Allow Git status for this session...** — keeps approval in memory and discards it when tfx closes.
+- **Remember Git status approval...** — saves approval in the current user's private `%LOCALAPPDATA%\Tfx\GitTrust` directory. Each repository gets a `<SHA256(repository-root)>.trust` file containing the approved fingerprint.
 - **Revoke Git status approval** — removes the approval, including its saved record.
 
 Choose the other approval mode for the same repository to switch modes. Legacy `[git] trustedRoots` entries are ignored.
