@@ -75,7 +75,8 @@ public partial class MainWindow
         // The background reader independently verifies the physical repository.
         lock (_gitApprovalLock)
         {
-            for (var root = normalized; root is not null; root = Path.GetDirectoryName(root))
+            for (var root = normalized; root is not null; root = WslGitPath.Parse(root) is { } wsl
+                ? wsl.Parent?.CanonicalPath : Path.GetDirectoryName(root))
             {
                 if (GetGitApproval(root, includeBlocked) is { } approval)
                 {
@@ -250,7 +251,7 @@ public partial class MainWindow
             return;
         }
         // If user navigated away while we were fetching, drop the result.
-        if (!string.Equals(GetGitRoot(pane), root, StringComparison.OrdinalIgnoreCase))
+        if (!GitPathsEqual(GetGitRoot(pane), root))
         {
             return;
         }
@@ -258,6 +259,8 @@ public partial class MainWindow
         SetGitState(pane, root, result.Status);
         ApplyGitBadges(pane);
         UpdateGitBranchText();
+        if (result.Status is null && WslGitPath.IsWslPath(root) && pane == ActivePane)
+            SetStatus(Loc.T("Git status unavailable for this WSL folder."));
     }
 
     private void CancelGitFetch(Pane pane)
@@ -337,6 +340,8 @@ public partial class MainWindow
 
     private static string? MakeRelativeForGit(string root, string fullPath)
     {
+        if (WslGitPath.Parse(root) is { } wslRoot)
+            return WslGitPath.Parse(fullPath) is { } wslPath ? wslRoot.GetRelativePath(wslPath) : null;
         var rest = Path.GetRelativePath(root, fullPath);
         if (Path.IsPathRooted(rest) || rest == ".."
             || rest.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
@@ -348,10 +353,19 @@ public partial class MainWindow
 
     private readonly Dictionary<Pane, (string Path, string? Branch)> _displayBranches = new();
     private readonly Dictionary<Pane, int> _branchReadGeneration = new();
+    private readonly Dictionary<Pane, CancellationTokenSource> _branchReads = new();
+
+    private static bool GitPathsEqual(string? left, string? right)
+    {
+        if (WslGitPath.IsWslPath(left) || WslGitPath.IsWslPath(right))
+            return WslGitPath.Parse(left) is { } wslLeft && WslGitPath.Parse(right) is { } wslRight &&
+                wslLeft.CanonicalPath == wslRight.CanonicalPath;
+        return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    }
 
     private string? GetDisplayBranch(Pane pane) =>
         _displayBranches.TryGetValue(pane, out var entry) &&
-        string.Equals(entry.Path, PathOf(pane), StringComparison.OrdinalIgnoreCase)
+        GitPathsEqual(entry.Path, PathOf(pane))
             ? entry.Branch ?? GetGitStatus(pane)?.Branch
             : GetGitStatus(pane)?.Branch;
 
@@ -360,11 +374,26 @@ public partial class MainWindow
         var path = PathOf(pane);
         var generation = _branchReadGeneration.GetValueOrDefault(pane) + 1;
         _branchReadGeneration[pane] = generation;
-        var branch = await Task.Run(() => GitTrustSnapshot.ReadBranch(path));
-        if (_branchReadGeneration[pane] != generation || PathOf(pane) != path)
-            return;
-        _displayBranches[pane] = (path, branch);
-        UpdatePaneFooter(pane);
+        if (_branchReads.Remove(pane, out var previous))
+            previous.Cancel();
+        using var read = new CancellationTokenSource();
+        _branchReads[pane] = read;
+        try
+        {
+            var branch = await Task.Run(() => WslGitPath.IsWslPath(path)
+                ? WslGitStatusReader.ReadBranchAsync(path, read.Token)
+                : Task.FromResult(GitTrustSnapshot.ReadBranch(path)), read.Token);
+            if (read.IsCancellationRequested || _branchReadGeneration[pane] != generation || PathOf(pane) != path)
+                return;
+            _displayBranches[pane] = (path, branch);
+            UpdatePaneFooter(pane);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (_branchReads.GetValueOrDefault(pane) == read)
+                _branchReads.Remove(pane);
+        }
     }
 
     private void UpdateGitBranchText()
@@ -423,18 +452,20 @@ public partial class MainWindow
 
         Activated += (_, _) =>
         {
-            _ = RefreshDisplayBranchAsync(Pane.Left);
-            _ = RefreshDisplayBranchAsync(Pane.Right);
             if (_leftGitRefreshPending || GetGitRoot(Pane.Left) is not null || FindGitApproval(PathOf(Pane.Left)) is not null)
             {
                 _leftGitRefreshPending = false;
                 RefreshGitStatusForPane(Pane.Left);
             }
+            else
+                _ = RefreshDisplayBranchAsync(Pane.Left);
             if (_rightGitRefreshPending || GetGitRoot(Pane.Right) is not null || FindGitApproval(PathOf(Pane.Right)) is not null)
             {
                 _rightGitRefreshPending = false;
                 RefreshGitStatusForPane(Pane.Right);
             }
+            else
+                _ = RefreshDisplayBranchAsync(Pane.Right);
         };
     }
 
@@ -505,7 +536,7 @@ public partial class MainWindow
 
         var currentGeneration = pane == Pane.Left ? _leftGitWatcherGeneration : _rightGitWatcherGeneration;
         if (generation != currentGeneration
-            || !string.Equals(GetGitRoot(pane), root, StringComparison.OrdinalIgnoreCase))
+            || !GitPathsEqual(GetGitRoot(pane), root))
         {
             watcher.Dispose();
             return;
@@ -706,6 +737,9 @@ public partial class MainWindow
     {
         CancelGitFetch(Pane.Left);
         CancelGitFetch(Pane.Right);
+        foreach (var read in _branchReads.Values)
+            read.Cancel();
+        _branchReads.Clear();
         lock (_gitApprovalLock)
         {
             _gitApprovals.Clear();

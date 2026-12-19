@@ -79,6 +79,8 @@ internal static class Loc
         ["Allow Git status"] = "Git 状態表示を許可",
         ["Revoke Git status approval"] = "Git 状態表示の許可を取り消す",
         ["Git status unavailable: unsupported or unsafe repository."] = "Git 状態表示を利用できません。リポジトリまたは Git 実行ファイルの安全性を確認できません。[git] executable の設定も確認してください。",
+        ["Git status unavailable for this WSL folder."] = "この WSL フォルダーの Git 状態表示を利用できません。",
+        ["Git status unavailable: WSL repository or sandbox could not be verified."] = "Git 状態表示を利用できません。WSL リポジトリ、Git、Python 3、bubblewrap、libseccomp、名前空間の利用可否を確認してください。",
         ["Git status unavailable: unsupported repository path."] = "Git 状態表示を利用できません。通常のローカル固定ドライブ上のフォルダーを開いてください。",
         ["Git status unavailable: no repository found."] = "Git 状態表示を利用できません。このフォルダーとその親フォルダーにリポジトリが見つかりません。",
         ["Git status unavailable: unsupported .git metadata."] = "Git 状態表示を利用できません。対応していない .git の構造、または安全性を確認できないメタデータがあります。",

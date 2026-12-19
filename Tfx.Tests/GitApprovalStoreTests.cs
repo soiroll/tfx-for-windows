@@ -31,6 +31,26 @@ public class GitApprovalStoreTests
     }
 
     [Fact]
+    public void WslAliasesShareApprovalButLinuxPathCaseRemainsDistinct()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var fixture = new PrivateStorage();
+        var root = WslGitPath.Parse(@"\\wsl.localhost\Ubuntu\home\Repo")!.CanonicalPath;
+        var alias = WslGitPath.Parse(@"\\wsl$\UBUNTU\home\Repo")!.CanonicalPath;
+        var differentCase = WslGitPath.Parse(@"\\wsl$\Ubuntu\home\repo")!.CanonicalPath;
+        var approval = new GitTrustSnapshot(root, new string('A', 64));
+        var store = new GitApprovalStore(fixture.Root.FullName);
+
+        Assert.True(store.TryRemember(approval));
+        Assert.Equal(approval, new GitApprovalStore(fixture.Root.FullName).FindRemembered(alias));
+        Assert.Null(store.FindRemembered(differentCase));
+        Assert.True(store.TryForget(alias));
+        Assert.Null(store.FindRemembered(root));
+    }
+
+    [Fact]
     public void MalformedApprovalCannotAuthorizeOrBeOverwritten()
     {
         if (!OperatingSystem.IsWindows())

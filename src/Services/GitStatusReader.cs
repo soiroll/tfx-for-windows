@@ -93,6 +93,8 @@ internal static class GitStatusReader
 
     public static ApprovalCandidate? CaptureApproval(string? path, string? configuredExecutable, out string? failure)
     {
+        if (WslGitPath.IsWslPath(path))
+            return WslGitStatusReader.CaptureApproval(path, out failure);
         var repository = GitTrustSnapshot.Capture(path, out failure);
         if (repository is null)
             return null;
@@ -127,6 +129,8 @@ internal static class GitStatusReader
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (WslGitPath.IsWslPath(path) || WslGitPath.IsWslPath(approval.Root))
+            return await WslGitStatusReader.ReadAsync(path, approval, launch, cancellationToken);
         var candidate = CaptureApproval(path, configuredExecutable);
         if (candidate is null || candidate.Snapshot != approval)
         {

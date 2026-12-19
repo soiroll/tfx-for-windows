@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\AppIcon.ico" />
+    <EmbeddedResource Include="Assets\wsl-git-status.py" LogicalName="Tfx.WslGitStatus.py" />
   </ItemGroup>
 
   <ItemGroup>

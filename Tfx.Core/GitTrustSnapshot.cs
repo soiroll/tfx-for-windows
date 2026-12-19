@@ -217,7 +217,7 @@ public sealed record GitTrustSnapshot(string Root, string Fingerprint)
             IsMissing(Path.Combine(info, "alternates")) && IsMissing(Path.Combine(info, "http-alternates")));
     }
 
-    private static bool IsAllowedConfig(string text)
+    public static bool IsAllowedConfig(string text)
     {
         // Use a deliberately small subset of Git's config grammar. Forbid escapes,
         // continuations, inline comments, implicit booleans and legacy dotted sections.

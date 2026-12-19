@@ -18,6 +18,8 @@
     <ProjectReference Include="..\Tfx.Core\Tfx.Core.csproj" />
     <Compile Include="..\src\Services\TerminalLauncher.cs" Link="TerminalLauncher.cs" />
     <Compile Include="..\src\Services\GitStatusReader.cs" Link="GitStatusReader.cs" />
+    <Compile Include="..\src\Services\WslGitStatusReader.cs" Link="WslGitStatusReader.cs" />
+    <EmbeddedResource Include="..\Assets\wsl-git-status.py" LogicalName="Tfx.WslGitStatus.py" />
     <Compile Include="..\src\Services\JobObject.cs" Link="JobObject.cs" />
     <Compile Include="..\src\Services\GitApprovalStore.cs" Link="GitApprovalStore.cs" />
     <EmbeddedResource Include="..\App.xaml" LogicalName="Tfx.App.xaml" />
