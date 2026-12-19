@@ -293,6 +293,10 @@ Approvals bind the work tree, Git directory and configuration file identities, t
 
 Only ordinary `.git` directories on local fixed drives and a restricted subset of basic Git configuration are supported. Linked worktrees, junctions, symlinks, UNC/network paths, includes, external filters, extensions and ambiguous configuration syntax are rejected.
 
+The branch label is read directly from the repository's small `.git/HEAD` file. Displaying it does not launch Git or interpret repository configuration. Per-file status is different: tfx runs the approved Git for Windows executable only after repository approval, with a restricted environment and bounded output, time, memory and child processes. This is a constrained execution model, not a separate security boundary. Git still runs with the current Windows user's permissions, so same-user changes and races remain possible.
+
+WSL repositories accessed through `\\wsl.localhost\...` or `\\wsl$\...` are not supported for Git status. The current checks rely on Windows local-volume file identities, reparse-point checks and file-sharing rules. tfx does not assume those checks provide equivalent guarantees through WSL's filesystem sharing path. WSL status needs its own approval and isolated Linux Git execution design. A sandbox tool such as bubblewrap is only one part of that design. It must be configured to restrict repository access, network and sockets, child processes, time and output, and status must fail closed when the required isolation is unavailable.
+
 Standard Git for Windows installations are detected under Program Files. For PortableGit, configure the absolute path to the actual executable.
 
 ```toml
