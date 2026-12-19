@@ -58,7 +58,8 @@ public class GitTrustSnapshotTests
     {
         using var repo = new TestRepository();
         File.AppendAllText(repo.Config, extra);
-        Assert.Null(GitTrustSnapshot.Capture(repo.Root.FullName));
+        Assert.Null(GitTrustSnapshot.Capture(repo.Root.FullName, out var failure));
+        Assert.Equal("Git status unavailable: unsupported .git/config.", failure);
     }
 
     [Theory]
@@ -177,7 +178,31 @@ public class GitTrustSnapshotTests
             GitStatusReader.CaptureApproval(repo.Root.FullName, executable));
         Assert.Equal(direct, GitStatusReader.CaptureApproval(repo.Root.FullName, wrapper));
         Assert.Equal(executable, direct.Executable);
-        Assert.Null(GitStatusReader.CaptureApproval(repo.Root.FullName, "git.exe"));
+        Assert.Null(GitStatusReader.CaptureApproval(repo.Root.FullName, "git.exe", out var failure));
+        Assert.Equal("Git status unavailable: Git executable could not be verified.", failure);
+    }
+
+    [ConfiguredGitFact]
+    public async Task ReadAsync_ReportsUntrackedFileAndBranchWithConfiguredGit()
+    {
+        // Opt in only with an explicitly trusted, installed Git for Windows.
+        // Never discover or launch a Git executable on ordinary test runs.
+        var executable = Environment.GetEnvironmentVariable("TFX_TEST_GIT_EXECUTABLE");
+        Assert.False(string.IsNullOrEmpty(executable));
+
+        using var repo = new TestRepository();
+        repo.Metadata.CreateSubdirectory("refs/heads");
+        File.WriteAllText(Path.Combine(repo.Root.FullName, "pending.txt"), "fixture");
+        var candidate = Assert.IsType<GitStatusReader.ApprovalCandidate>(
+            GitStatusReader.CaptureApproval(repo.Root.FullName, executable));
+
+        var result = await GitStatusReader.ReadAsync(repo.Root.FullName, candidate.Snapshot,
+            executable, process => process.Start(), CancellationToken.None);
+
+        Assert.True(result.TrustValid);
+        Assert.NotNull(result.Status);
+        Assert.Equal("main", result.Status.Branch);
+        Assert.Equal(GitFileStatus.Untracked, result.Status.Files["pending.txt"]);
     }
 
     [Fact]
@@ -255,5 +280,17 @@ public class GitTrustSnapshotTests
         }
 
         public void Dispose() => Root.Delete(recursive: true);
+    }
+}
+
+public sealed class ConfiguredGitFactAttribute : FactAttribute
+{
+    public ConfiguredGitFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows() ||
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TFX_TEST_GIT_EXECUTABLE")))
+        {
+            Skip = "Requires an explicitly trusted Git for Windows set in TFX_TEST_GIT_EXECUTABLE.";
+        }
     }
 }

@@ -149,3 +149,5 @@ NuGet の [Markdig 0.37.0](https://www.nuget.org/packages/Markdig/0.37.0)、[Web
 - `git diff --check` — 成功。
 
 依存の再取得、公開、インストーラー作成、攻撃ヘルパーの実行、実際の PortableGit の起動、Windows UI と本番用永続承認ストレージの実機受け入れ試験は行っていない。
+
+2026-12-19 の追加検証では、利用者が指定した既存の PortableGit を `TFX_TEST_GIT_EXECUTABLE` に設定し、テスト専用のローカルリポジトリに対して `ReadAsync_ReportsUntrackedFileAndBranchWithConfiguredGit` を Windows で実行した。承認指紋の取得、承認済みの Git プロセスの起動、ブランチ名と未追跡ファイルの取得に成功した。Windows UI の右クリックメニューと本番用承認ストレージの受け入れ試験は引き続き未実施である。

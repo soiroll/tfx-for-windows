@@ -20,6 +20,7 @@
     <Compile Include="..\src\Services\GitStatusReader.cs" Link="GitStatusReader.cs" />
     <Compile Include="..\src\Services\JobObject.cs" Link="JobObject.cs" />
     <Compile Include="..\src\Services\GitApprovalStore.cs" Link="GitApprovalStore.cs" />
+    <EmbeddedResource Include="..\App.xaml" LogicalName="Tfx.App.xaml" />
   </ItemGroup>
 
 </Project>

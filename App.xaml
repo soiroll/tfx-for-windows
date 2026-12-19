@@ -218,28 +218,57 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="Bd"
-                                Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}"
-                                SnapsToDevicePixels="True">
-                            <Grid MinWidth="220">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <ContentPresenter ContentSource="Header"
-                                                  RecognizesAccessKey="True"
-                                                  VerticalAlignment="Center"
-                                                  TextElement.Foreground="{TemplateBinding Foreground}" />
-                                <TextBlock Grid.Column="1"
-                                           Text="{TemplateBinding InputGestureText}"
-                                           Foreground="{DynamicResource TfxMuted}"
-                                           Margin="24,0,0,0"
-                                           VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
+                        <Grid>
+                            <Border x:Name="Bd"
+                                    Background="{TemplateBinding Background}"
+                                    Padding="{TemplateBinding Padding}"
+                                    SnapsToDevicePixels="True">
+                                <Grid MinWidth="220">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ContentPresenter ContentSource="Header"
+                                                      RecognizesAccessKey="True"
+                                                      VerticalAlignment="Center"
+                                                      TextElement.Foreground="{TemplateBinding Foreground}" />
+                                    <TextBlock x:Name="GestureText" Grid.Column="1"
+                                               Text="{TemplateBinding InputGestureText}"
+                                               Foreground="{DynamicResource TfxMuted}"
+                                               Margin="24,0,0,0"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SubmenuArrow" Grid.Column="1"
+                                               Text="›"
+                                               Foreground="{TemplateBinding Foreground}"
+                                               Margin="24,0,0,0"
+                                               VerticalAlignment="Center"
+                                               Visibility="Collapsed" />
+                                </Grid>
+                            </Border>
+                            <Popup x:Name="PART_Popup"
+                                   IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                                   PlacementTarget="{Binding ElementName=Bd}"
+                                   Placement="Right"
+                                   AllowsTransparency="True"
+                                   Focusable="False">
+                                <Border Background="{DynamicResource TfxFloatingPanel}"
+                                        BorderBrush="{DynamicResource TfxBorder}"
+                                        BorderThickness="1"
+                                        Padding="4"
+                                        SnapsToDevicePixels="True">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                </Border>
+                            </Popup>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TfxSelection}" />
+                            </Trigger>
+                            <Trigger Property="HasItems" Value="True">
+                                <Setter TargetName="GestureText" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsSubmenuOpen" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource TfxSelection}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">

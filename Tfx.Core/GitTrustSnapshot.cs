@@ -21,22 +21,30 @@ public sealed record GitTrustSnapshot(string Root, string Fingerprint)
         @"^([A-Za-z][A-Za-z0-9-]*)[ \t]*=[ \t]*(.*)$",
         RegexOptions.CultureInvariant);
 
-    public static GitTrustSnapshot? Capture(string? path)
+    public static GitTrustSnapshot? Capture(string? path) => Capture(path, out _);
+
+    public static GitTrustSnapshot? Capture(string? path, out string? failure)
     {
+        failure = "Git status unavailable: unsupported repository path.";
         try
         {
             if (path is null || GitWorkingTree.NormalizeRoot(path) is not { } fullPath ||
-                !IsLocalPath(fullPath) || !IsPlainDirectoryChain(fullPath) ||
-                FindMarkerRoot(fullPath) is not { } root)
+                !IsLocalPath(fullPath) || !IsPlainDirectoryChain(fullPath))
             {
                 return null;
             }
 
+            failure = "Git status unavailable: no repository found.";
+            if (FindMarkerRoot(fullPath) is not { } root)
+                return null;
+
+            failure = "Git status unavailable: unsupported .git metadata.";
             var metadata = Path.Combine(root, ".git");
             var config = Path.Combine(metadata, "config");
             if (!IsPlainDirectory(metadata) || !IsPlainFile(config) || !HasOrdinaryMetadata(metadata))
                 return null;
 
+            failure = "Git status unavailable: repository identity could not be verified.";
             var rootIdentity = GetIdentity(root, directory: true);
             var metadataIdentity = GetIdentity(metadata, directory: true);
             var configIdentity = GetIdentity(config, directory: false);
@@ -45,6 +53,7 @@ public sealed record GitTrustSnapshot(string Root, string Fingerprint)
             if (OperatingSystem.IsWindows() && GetWindowsIdentity(stream.SafeFileHandle, directory: false) != configIdentity)
                 return null;
 
+            failure = "Git status unavailable: unsupported .git/config.";
             var length = stream.Length;
             if (length is <= 0 or > MaxConfigBytes)
                 return null;
@@ -55,6 +64,7 @@ public sealed record GitTrustSnapshot(string Root, string Fingerprint)
                 return null;
 
             // Verify the content and named objects again while the read handle is still open.
+            failure = "Git repository changed; approval required again.";
             stream.Position = 0;
             var repeatedBytes = new byte[bytes.Length];
             stream.ReadExactly(repeatedBytes);
@@ -71,6 +81,7 @@ public sealed record GitTrustSnapshot(string Root, string Fingerprint)
 
             var contentHash = Convert.ToHexString(SHA256.HashData(bytes));
             var identity = string.Join("\n", rootIdentity, metadataIdentity, configIdentity, contentHash);
+            failure = null;
             return new GitTrustSnapshot(root, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or

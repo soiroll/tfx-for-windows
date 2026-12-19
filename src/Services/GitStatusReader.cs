@@ -88,10 +88,16 @@ internal static class GitStatusReader
         }
     }
 
-    public static ApprovalCandidate? CaptureApproval(string? path, string? configuredExecutable)
+    public static ApprovalCandidate? CaptureApproval(string? path, string? configuredExecutable) =>
+        CaptureApproval(path, configuredExecutable, out _);
+
+    public static ApprovalCandidate? CaptureApproval(string? path, string? configuredExecutable, out string? failure)
     {
-        var repository = GitTrustSnapshot.Capture(path);
-        if (repository is null || ResolveGitExe(configuredExecutable) is not { } executable)
+        var repository = GitTrustSnapshot.Capture(path, out failure);
+        if (repository is null)
+            return null;
+        failure = "Git status unavailable: Git executable could not be verified.";
+        if (ResolveGitExe(configuredExecutable) is not { } executable)
             return null;
         try
         {
@@ -103,6 +109,7 @@ internal static class GitStatusReader
                 return null;
             var fields = repository.Fingerprint + "\n" + executable + "\n" + executableHash;
             var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fields)));
+            failure = null;
             return new ApprovalCandidate(new GitTrustSnapshot(repository.Root, fingerprint), executable);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException

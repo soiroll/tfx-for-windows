@@ -107,14 +107,18 @@ public partial class MainWindow
     {
         var path = PathOf(pane);
         var configuredExecutable = _config.GitExecutable;
-        var candidate = await Task.Run(() => GitStatusReader.CaptureApproval(path, configuredExecutable));
-        if (candidate is null)
+        var (candidate, failure) = await Task.Run(() =>
         {
-            SetStatus(Loc.T("Git status unavailable: unsupported or unsafe repository."));
-            return;
-        }
+            var captured = GitStatusReader.CaptureApproval(path, configuredExecutable, out var error);
+            return (captured, error);
+        });
         if (PathOf(pane) != path || _config.GitExecutable != configuredExecutable)
         {
+            return;
+        }
+        if (candidate is null)
+        {
+            ShowGitApprovalError(failure ?? "Git status unavailable: unsupported or unsafe repository.");
             return;
         }
         var snapshot = candidate.Snapshot;
@@ -129,23 +133,27 @@ public partial class MainWindow
         if (await Task.Run(() => GitStatusReader.CaptureApproval(path, configuredExecutable)) != candidate ||
             PathOf(pane) != path || _config.GitExecutable != configuredExecutable)
         {
-            SetStatus(Loc.T("Git repository changed; approval required again."));
+            ShowGitApprovalError("Git repository changed; approval required again.");
             return;
         }
+        bool stored;
         lock (_gitApprovalLock)
         {
-            var stored = remember ? GitApprovalStore.Default.TryRemember(snapshot) : GitApprovalStore.Default.TryForget(snapshot.Root);
-            if (!stored)
+            stored = remember ? GitApprovalStore.Default.TryRemember(snapshot) : GitApprovalStore.Default.TryForget(snapshot.Root);
+            if (stored)
             {
-                SetStatus(Loc.T("Git approval storage failed."));
-                return;
+                _blockedPersistentRoots.Remove(snapshot.Root);
+                _gitApprovals.Remove(snapshot.Root);
+                if (!remember)
+                {
+                    _gitApprovals[snapshot.Root] = snapshot;
+                }
             }
-            _blockedPersistentRoots.Remove(snapshot.Root);
-            _gitApprovals.Remove(snapshot.Root);
-            if (!remember)
-            {
-                _gitApprovals[snapshot.Root] = snapshot;
-            }
+        }
+        if (!stored)
+        {
+            ShowGitApprovalError("Git approval storage failed.");
+            return;
         }
         if (_fileColumns.FirstOrDefault(column => column.Id == "Git") is { } gitColumn)
         {
@@ -153,6 +161,13 @@ public partial class MainWindow
         }
         RefreshGitStatusForPane(Pane.Left);
         RefreshGitStatusForPane(Pane.Right);
+    }
+
+    private void ShowGitApprovalError(string message)
+    {
+        var localizedMessage = Loc.T(message);
+        SetStatus(localizedMessage);
+        new MessageDialog(Loc.T("Git status"), localizedMessage).ShowDialog();
     }
 
     private void RevokeGitApproval(GitTrustSnapshot approval, bool changed = false)
