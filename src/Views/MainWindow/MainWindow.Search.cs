@@ -358,7 +358,14 @@ public partial class MainWindow
                 var comparer = session.RequestedSort;
                 // With no active sort, the source view can append matches
                 // directly. Copying all existing rows would be unnecessary.
-                var existing = comparer is null ? null : target.ToArray();
+                FileItem[]? existing = null;
+                if (comparer is not null)
+                {
+                    using (PerformanceTrace.Begin("Recursive search UI snapshot"))
+                    {
+                        existing = target.ToArray();
+                    }
+                }
                 var alreadySorted = !session.OrderDirty && ReferenceEquals(comparer, session.AppliedSort);
                 var prune = session.PrunePaths.Count == 0 ? null : new SearchPathSet(session.PrunePaths);
                 var caseOnlyRenames = session.CaseOnlyRenamedPaths.ToArray();

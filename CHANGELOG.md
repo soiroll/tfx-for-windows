@@ -20,6 +20,11 @@
 - Directory enumeration errors are reported on explicit reload. An incomplete automatic refresh preserves existing rows instead of interpreting an unreadable directory as empty.
 - Terminal folder synchronization identifies each shell response and ties it to the initiating pane, tab, shell session and navigation generation. Process discovery and directory checks run in the background, and a superseding movement or genuine terminal input cancels the synchronization.
 - The user-command approval menu computes only revocation keys and counts duplicate names once, avoiding full command fingerprint calculations and repeated scans on opening a file context menu.
+- Performance logging reports the UI-thread snapshot time separately when publishing sorted recursive search results.
+
+### Maintenance
+
+- Clipboard paste and drag-and-drop share the same source selection and in-place copy checks.
 
 ### Security
 

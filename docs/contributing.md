@@ -129,6 +129,8 @@ A listing generation is invalidated by a new full load, a tab change or a search
 
 Use the same Release build configuration, machine, dataset and sort order for both sides of a performance comparison. Record median and high-percentile UI latency, elapsed time to the first visible result and completion, and process memory. Separate cold and warm caches. The following checks also cover UI behavior that the cross-platform test project cannot exercise.
 
+For recursive search, compare the `Recursive search UI snapshot`, `Recursive search sort/merge`, and `Recursive search UI apply` trace timings. The snapshot trace covers copying the published rows on the UI thread when a column sort is active; an unsorted search does not take this snapshot. Compare runs with the same matching entries and record the result count alongside the timings.
+
 | Scenario | Expected behavior |
 | --- | --- |
 | Navigate A → B → A while B is slow; switch tabs or start a search while validation is pending; navigate into a corrupt ZIP or an absent internal folder | Only the current navigation and listing can update the pane or report its failure. History changes after successful validation. A failed Back or Forward leaves history intact. On a committed path change, the old rows and their selection disappear before the new rows load. |
