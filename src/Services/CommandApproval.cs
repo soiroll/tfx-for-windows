@@ -32,7 +32,7 @@ internal sealed record CommandApprovalSnapshot(
         if (!multiline)
             executable = executable.Replace("{scripts}", scriptsDirectory, StringComparison.Ordinal);
 
-        var key = Hash(new { configPath, definition.Name, occurrence });
+        var key = ComputeKey(configPath, definition.Name, occurrence);
         var fingerprint = Hash(new
         {
             Version = 1,
@@ -49,6 +49,9 @@ internal sealed record CommandApprovalSnapshot(
 
     private static string Hash<T>(T value) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+
+    internal static string ComputeKey(string configPath, string name, int occurrence) =>
+        Hash(new { configPath, Name = name, occurrence });
 
     internal static (string Executable, string Arguments) SplitCommandLine(string commandLine)
     {

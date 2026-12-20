@@ -16,6 +16,14 @@ public class CommandApprovalTests
         CommandApprovalSnapshot.Capture(configPath, occurrence, definition ?? Definition, scripts, shell);
 
     [Fact]
+    public void ApprovalKeyRetainsTheExistingSerializedIdentity()
+    {
+        const string expected = "2CE5C338E22E2CCD9606F018A535B912950C314D5DBB3DE6A2720BF448981071";
+        Assert.Equal(expected, CommandApprovalSnapshot.ComputeKey(@"C:\tfx\config.toml", "Search", 0));
+        Assert.Equal(expected, Capture().Key);
+    }
+
+    [Fact]
     public void FingerprintIncludesInvocationAndEveryCommandSetting()
     {
         var original = Capture();

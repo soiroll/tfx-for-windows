@@ -89,16 +89,21 @@ public partial class MainWindow
     private MenuItem CreateCommandApprovalMenu()
     {
         var menu = new MenuItem { Header = Loc.T("User command approvals") };
+        var nameCounts = _config.Commands.GroupBy(command => command.Name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var command in _config.Commands)
         {
-            var snapshot = CaptureCommandApproval(_config, command);
+            var occurrence = occurrences.GetValueOrDefault(command.Name);
+            occurrences[command.Name] = occurrence + 1;
+            var key = CommandApprovalSnapshot.ComputeKey(_configPath, command.Name, occurrence);
             var label = command.Name;
-            if (_config.Commands.Count(c => c.Name == command.Name) > 1)
+            if (nameCounts[command.Name] > 1)
                 label += Loc.F(" (line {0})", command.SourceLine);
             var revoke = new MenuItem { Header = Loc.F("Revoke approval: {0}", label) };
             revoke.Click += (_, _) =>
             {
-                if (_commandApprovals.Revoke(snapshot.Key))
+                if (_commandApprovals.Revoke(key))
                     SetStatus(Loc.T("Command approval revoked."));
                 else
                     ShowCommandApprovalError();
