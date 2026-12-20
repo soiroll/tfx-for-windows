@@ -98,6 +98,15 @@ public partial class MainWindow
         // Immediately, not after the debounce: the quick preview must not keep
         // showing the old item while the selection has already moved on.
         CloseQuickPreviewIfSelectionMoved(_pendingPreviewSelection);
+
+        if (PreviewHost.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        // Cancel the old render immediately, including its one-shot WebView2
+        // authorization. The debounce delays only the new load.
+        CancelPersistentPreview();
         if (_previewDebounceTimer is null)
         {
             _previewDebounceTimer = new DispatcherTimer { Interval = PreviewDebounce };
@@ -119,18 +128,20 @@ public partial class MainWindow
             AutoDetectRenderer: _settings.AutoDetectPdfRenderer,
             AllowShellThumbnailGenerate: _settings.AllowShellPdfThumbnail));
 
-    private async void UpdatePreview(IReadOnlyList<FileItem> selection)
+    private async void UpdatePreview(IReadOnlyList<FileItem> selection, bool allowExternalImages = false)
     {
+        _previewDebounceTimer?.Stop();
+        if (PreviewHost.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
         // Capture the token immediately: lambdas and later awaits read it after
         // a newer preview may have disposed `cts` (cts.Token would then throw).
         var cts = ReplacePreviewToken();
         var token = cts.Token;
-        // The external-image permission is per-render and never remembered.
-        // Reset it here and hide the button; ShowRenderedAsync re-shows the
-        // button when it renders HTML-like content. The only way it's on for
-        // this render is the one-shot signal from LoadImages_Click.
-        var allowExternalImages = _renderWithExternalImagesNext;
-        _renderWithExternalImagesNext = false;
+        // The external-image permission is per-render. Only LoadImages_Click
+        // passes true for its explicit one-shot request.
         LoadImagesButton.Visibility = Visibility.Collapsed;
         ImagePreview.Visibility = Visibility.Collapsed;
         TextPreview.Visibility = Visibility.Collapsed;
@@ -209,7 +220,10 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+            if (!token.IsCancellationRequested)
+            {
+                InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+            }
         }
     }
 
@@ -459,9 +473,12 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            TextPreview.Text = text;
-            TextPreview.Visibility = Visibility.Visible;
-            InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+            if (!token.IsCancellationRequested)
+            {
+                TextPreview.Text = text;
+                TextPreview.Visibility = Visibility.Visible;
+                InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+            }
         }
     }
 
@@ -559,7 +576,7 @@ public partial class MainWindow
         }
     }
 
-    private void HideHtmlPreview()
+    private void HideHtmlPreview(bool clearBrowser = true)
     {
         var wasVisible = HtmlPreview.Visibility == Visibility.Visible;
         HtmlPreview.Visibility = Visibility.Collapsed;
@@ -570,7 +587,7 @@ public partial class MainWindow
         _allowExternalImagesOnce = false;
         // Only clear WebView2 when it was actually showing something, to avoid
         // flooding the navigation queue on selection changes.
-        if (wasVisible && HtmlPreview.CoreWebView2 != null)
+        if (clearBrowser && wasVisible && HtmlPreview.CoreWebView2 != null)
         {
             try
             {
@@ -835,6 +852,22 @@ img { max-width:100%; }
         return next;
     }
 
+    private void CancelPersistentPreview(bool clearBrowser = true)
+    {
+        _previewDebounceTimer?.Stop();
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        _previewCts = null;
+        _previewItem = null;
+        LoadImagesButton.Visibility = Visibility.Collapsed;
+        RenderedToggle.Visibility = Visibility.Collapsed;
+        HideHtmlPreview(clearBrowser);
+        if (CsvPreview.Visibility == Visibility.Visible)
+        {
+            HideCsvPreview();
+        }
+    }
+
     private void SetPreviewVisible(bool visible)
     {
         PreviewSplitterColumn.Width = visible ? new GridLength(5) : new GridLength(0);
@@ -844,6 +877,21 @@ img { max-width:100%; }
         PreviewHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         PreviewButton.IsChecked = visible;
         ClampPreviewWidth();
+
+        if (visible)
+        {
+            // The selection may have changed while hidden (including a pane
+            // switch), so read the live selection instead of the last render.
+            UpdatePreview(ActiveSelectedItems().Where(i => !i.IsParent).ToArray());
+        }
+        else
+        {
+            CancelPersistentPreview();
+            ImagePreview.Source = null;
+            TextPreview.Text = "";
+            InfoPreview.Text = "";
+            HideCsvPreview();
+        }
     }
 
     private void Window_SizeChanged(object sender, SizeChangedEventArgs e) => ClampPreviewWidth();
@@ -910,16 +958,11 @@ img { max-width:100%; }
     /// </summary>
     private void LoadImages_Click(object sender, RoutedEventArgs e)
     {
-        if (_previewItem is null)
+        if (_previewItem is null || PreviewHost.Visibility != Visibility.Visible)
         {
             return;
         }
         // Re-run the preview pipeline with consent captured for this render.
-        _renderWithExternalImagesNext = true;
-        UpdatePreview(new[] { _previewItem });
+        UpdatePreview(new[] { _previewItem }, allowExternalImages: true);
     }
-
-    // One-shot signal from LoadImages_Click to UpdatePreview: render the upcoming
-    // (single) preview with external images enabled. Consumed immediately.
-    private bool _renderWithExternalImagesNext;
 }

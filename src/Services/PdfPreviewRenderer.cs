@@ -55,7 +55,7 @@ internal static class PdfPreviewRenderer
         // second visit to a PDF is essentially free even after a relaunch.
         if (cacheKey is not null && TryLoadFromDiskCache(cacheKey) is { } onDisk)
         {
-            StoreInCache(cacheKey, onDisk);
+            StoreInCache(cacheKey, onDisk, persist: false);
             return onDisk;
         }
 
@@ -179,7 +179,7 @@ internal static class PdfPreviewRenderer
         return false;
     }
 
-    private static void StoreInCache(string? key, BitmapSource image)
+    private static void StoreInCache(string? key, BitmapSource image, bool persist = true)
     {
         if (key is null)
         {
@@ -206,7 +206,10 @@ internal static class PdfPreviewRenderer
         }
         // Also persist to disk (fire-and-forget so render latency isn't
         // affected). Subsequent runs can short-circuit the renderer entirely.
-        _ = Task.Run(() => SaveToDiskCache(key, image));
+        if (persist)
+        {
+            _ = Task.Run(() => SaveToDiskCache(key, image));
+        }
     }
 
     // ─── Persistent disk cache ────────────────────────────────────────────
