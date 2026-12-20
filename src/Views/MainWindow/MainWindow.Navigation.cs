@@ -149,7 +149,17 @@ public partial class MainWindow
             // sorted-insert into the ListCollectionView (O(n²) for the folder)
             // and invalidate the view once per row.
             _hiddenCounts[pane] = (path, hiddenCount);
-            target.ReplaceAll(items);
+            var syncing = _syncingSelection;
+            _syncingSelection = syncing || pane != ActivePane;
+            try
+            {
+                target.ReplaceAll(items);
+                RestoreListingSort(pane);
+            }
+            finally
+            {
+                _syncingSelection = syncing;
+            }
 
             ApplyPendingSelection(grid, pane);
             ApplyGitBadges(pane);
@@ -328,6 +338,7 @@ public partial class MainWindow
     /// </summary>
     private void BeginRenameNewItem(DataGrid grid, FileItem item, int attempt)
     {
+        if (!grid.Items.Contains(item)) return;
         var nameColumn = grid == LeftGrid ? LeftNameColumn : RightNameColumn;
 
         grid.IsReadOnly = false;
@@ -346,6 +357,9 @@ public partial class MainWindow
             }
         }
 
+        // A failed BeginEdit does not raise CellEditEnding. Release the
+        // editing guard before retrying, including on the final attempt.
+        grid.IsReadOnly = true;
         if (attempt < 8)
         {
             Dispatcher.BeginInvoke(() => BeginRenameNewItem(grid, item, attempt + 1), DispatcherPriority.Background);

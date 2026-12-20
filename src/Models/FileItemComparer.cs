@@ -4,7 +4,7 @@ using System.Globalization;
 
 namespace Tfx;
 
-public sealed class FileItemComparer : IComparer
+public sealed class FileItemComparer : IComparer, IComparer<FileItem>
 {
     // string.Compare(..., CurrentCultureIgnoreCase) resolves the thread's
     // current culture and its CompareInfo on every call. This comparer runs
@@ -22,9 +22,11 @@ public sealed class FileItemComparer : IComparer
         _direction = direction;
     }
 
-    public int Compare(object? x, object? y)
+    public int Compare(object? x, object? y) => Compare(x as FileItem, y as FileItem);
+
+    public int Compare(FileItem? a, FileItem? b)
     {
-        if (x is not FileItem a || y is not FileItem b)
+        if (a is null || b is null)
         {
             return 0;
         }

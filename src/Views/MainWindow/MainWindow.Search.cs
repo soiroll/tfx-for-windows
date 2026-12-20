@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Path = System.IO.Path;
 
 namespace Tfx;
@@ -25,6 +26,24 @@ public partial class MainWindow
     private SubfolderSearchProgress? _subfolderSearchProgress;
     private readonly System.Diagnostics.Stopwatch _subfolderSearchStopwatch = new();
     private System.Windows.Threading.DispatcherTimer? _subfolderSearchTimer;
+    private SearchOrderSession? _searchOrderSession;
+
+    // Dispatcher-owned state. Only a matching revision may publish a worker's
+    // output; file operations, new headers and navigation invalidate snapshots.
+    private sealed class SearchOrderSession(Pane pane, FileItemComparer? comparer)
+    {
+        public Pane Pane { get; } = pane;
+        public FileItemComparer? RequestedSort = comparer;
+        public FileItemComparer? AppliedSort = comparer;
+        // The batch reader uses only this flag across threads. The remaining
+        // ordering state belongs to the dispatcher.
+        public volatile bool SortRequested = comparer is not null;
+        public bool OrderDirty;
+        public long Revision;
+        public SemaphoreSlim PublishGate { get; } = new(1);
+        public HashSet<string> PrunePaths { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> CaseOnlyRenamedPaths { get; } = new(StringComparer.Ordinal);
+    }
 
     /// <summary>
     /// Shared between the walker thread and the UI: the number of entries
@@ -136,8 +155,6 @@ public partial class MainWindow
 
     private void StartSubfolderSearch(string query)
     {
-        CancelSubfolderSearch();
-
         var pane = ActivePane;
         var grid = GridOf(pane);
         var root = GetCurrentPath(grid);
@@ -148,6 +165,14 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(root) || ArchivePath.Contains(root))
         {
             return;
+        }
+
+        var restoreOtherPane = _subfolderSearchShown && _subfolderSearchPane != pane;
+        var previousPane = _subfolderSearchPane;
+        CancelSubfolderSearch();
+        if (restoreOtherPane)
+        {
+            Reload(GridOf(previousPane));
         }
 
         InvalidateNavigation(pane);
@@ -163,14 +188,28 @@ public partial class MainWindow
         _subfolderSearchMatches = 0;
         _subfolderSearchProgress = progress;
         _subfolderSearchStopwatch.Restart();
+        var session = new SearchOrderSession(pane, _paneSorts.GetValueOrDefault(pane));
+        _searchOrderSession = session;
         var target = ItemsOf(pane);
-        target.Clear();
+        _syncingSelection = true;
+        try
+        {
+            target.Clear();
+            SuspendListingSort(pane);
+        }
+        finally
+        {
+            _syncingSelection = false;
+        }
+        _listingAnchorIndex = -1;
+        _listingLeadIndex = -1;
+        SchedulePreviewUpdate(ActiveSelectedItems());
 
         var showHidden = ShowHidden;
         UpdateStatus();
         StartSearchStatusTimer();
 
-        _ = RunSubfolderSearchAsync(target, root, query, showHidden, progress, cts);
+        _ = RunSubfolderSearchAsync(session, root, query, showHidden, progress, cts);
     }
 
     // Periodic status refresh on the UI thread. Decoupled from match arrival
@@ -206,7 +245,7 @@ public partial class MainWindow
     }
 
     private async Task RunSubfolderSearchAsync(
-        System.Collections.ObjectModel.ObservableCollection<FileItem> target,
+        SearchOrderSession session,
         string root,
         string query,
         bool showHidden,
@@ -214,32 +253,24 @@ public partial class MainWindow
         CancellationTokenSource cts)
     {
         var token = cts.Token;
-        var matches = 0;
-        var batch = new List<FileItem>(SubfolderSearchBatch);
-
         try
         {
-            await foreach (var item in EnumerateMatchesAsync(root, query, showHidden, progress, token))
+            // Drain and batch on a worker too, even when the channel already
+            // has data ready. Each publication is awaited for backpressure.
+            await Task.Run(async () =>
             {
-                token.ThrowIfCancellationRequested();
-                batch.Add(item);
-                matches++;
-                if (batch.Count >= SubfolderSearchBatch)
+                await foreach (var batch in EnumerateMatchBatchesAsync(session, root, query, showHidden, progress, token))
                 {
-                    await FlushBatchAsync(target, batch, matches, token);
-                    batch.Clear();
+                    token.ThrowIfCancellationRequested();
+                    await Dispatcher.InvokeAsync<Task>(() => PublishSearchRowsAsync(session, batch),
+                        DispatcherPriority.Background, token).Task.Unwrap();
                 }
-            }
-
-            if (batch.Count > 0)
-            {
-                await FlushBatchAsync(target, batch, matches, token);
-            }
+            }, token);
 
             await Dispatcher.InvokeAsync(() =>
             {
                 if (token.IsCancellationRequested) return;
-                _subfolderSearchMatches = matches;
+                _subfolderSearchMatches = ItemsOf(session.Pane).Count;
                 FinishSubfolderSearch(cts);
                 UpdateStatus();
             });
@@ -278,26 +309,189 @@ public partial class MainWindow
         StopSearchStatusTimer();
     }
 
-    private async Task FlushBatchAsync(
-        System.Collections.ObjectModel.ObservableCollection<FileItem> target,
-        List<FileItem> batch,
-        int totalMatches,
-        CancellationToken token)
+    private async void RequestSearchSort(FileItemComparer comparer)
     {
-        await Dispatcher.InvokeAsync(() =>
+        if (_searchOrderSession is not { } session) return;
+        session.RequestedSort = comparer;
+        session.SortRequested = true;
+        session.Revision++;
+        try
         {
-            if (token.IsCancellationRequested) return;
-            // The caller awaits this dispatch before clearing and reusing the batch.
-            foreach (var item in batch)
-            {
-                target.Add(item);
-            }
-            _subfolderSearchMatches = totalMatches;
-            UpdateStatus();
-        });
+            await PublishSearchRowsAsync(session, []);
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(_searchOrderSession, session)) SetStatus(ex.Message);
+        }
     }
 
-    private static async IAsyncEnumerable<FileItem> EnumerateMatchesAsync(
+    private bool IsBusyForSearchPublication(Pane pane)
+    {
+        var grid = GridOf(pane);
+        // A right-click primes a potential drag, even if the context menu was
+        // used instead. A stale pending item must not block results forever.
+        var dragging = _pendingFileDragItem is not null &&
+            (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed
+                || _nativeRightDragInProgress);
+        return !grid.IsReadOnly || dragging || _isRubberBandSelecting
+            || grid.ContextMenu is { IsOpen: true } || IconViewOf(pane).ContextMenu is { IsOpen: true };
+    }
+
+    private async Task PublishSearchRowsAsync(SearchOrderSession session, FileItem[] incoming)
+    {
+        await session.PublishGate.WaitAsync();
+        try
+        {
+            while (ReferenceEquals(_searchOrderSession, session))
+            {
+                if (incoming.Length == 0 && !session.OrderDirty
+                    && ReferenceEquals(session.RequestedSort, session.AppliedSort)) return;
+
+                if (IsBusyForSearchPublication(session.Pane))
+                {
+                    await Task.Delay(50);
+                    continue;
+                }
+
+                var target = ItemsOf(session.Pane);
+                var revision = session.Revision;
+                var comparer = session.RequestedSort;
+                // With no active sort, the source view can append matches
+                // directly. Copying all existing rows would be unnecessary.
+                var existing = comparer is null ? null : target.ToArray();
+                var alreadySorted = !session.OrderDirty && ReferenceEquals(comparer, session.AppliedSort);
+                var prune = session.PrunePaths.Count == 0 ? null : new SearchPathSet(session.PrunePaths);
+                var caseOnlyRenames = session.CaseOnlyRenamedPaths.ToArray();
+                var rows = comparer is null && prune is null && caseOnlyRenames.Length == 0 ? incoming : await Task.Run(() =>
+                {
+                    // The walker may have queued a row just before a delete,
+                    // move or rename. Never restore a now-obsolete result.
+                    var batch = prune is null && caseOnlyRenames.Length == 0 ? incoming : incoming.Where(item =>
+                        !caseOnlyRenames.Any(path => IsSameOrDescendantWithExactCase(path, item.FullPath))
+                        && (!(prune?.ContainsOrIsAncestorOf(item.FullPath) ?? false)
+                            || File.Exists(item.FullPath) || Directory.Exists(item.FullPath))).ToArray();
+                    if (comparer is null) return batch;
+                    using var trace = PerformanceTrace.Begin("Recursive search sort/merge");
+                    return SearchResultOrdering.Combine(existing!, batch, comparer, alreadySorted);
+                });
+
+                while (ReferenceEquals(_searchOrderSession, session) && revision == session.Revision
+                    && IsBusyForSearchPublication(session.Pane))
+                {
+                    await Task.Delay(50);
+                }
+                if (!ReferenceEquals(_searchOrderSession, session)) return;
+                if (revision != session.Revision) continue;
+
+                using (PerformanceTrace.Begin("Recursive search UI apply"))
+                {
+                    if (comparer is null)
+                    {
+                        foreach (var item in rows) target.Add(item);
+                    }
+                    else if (!alreadySorted || rows.Length != existing!.Length)
+                    {
+                        ReplacePublishedSearchRows(session.Pane, target, rows);
+                    }
+                }
+                session.AppliedSort = comparer;
+                session.OrderDirty = false;
+                _subfolderSearchMatches = target.Count;
+                UpdateStatus();
+                return;
+            }
+        }
+        finally
+        {
+            session.PublishGate.Release();
+        }
+    }
+
+    private static bool IsSameOrDescendantWithExactCase(string root, string path) =>
+        string.Equals(root, path, StringComparison.Ordinal)
+        || (path.Length > root.Length && path.StartsWith(root, StringComparison.Ordinal)
+            && (path[root.Length] == Path.DirectorySeparatorChar || path[root.Length] == Path.AltDirectorySeparatorChar));
+
+    private void ReplacePublishedSearchRows(Pane pane, BulkObservableCollection<FileItem> target, FileItem[] rows)
+    {
+        var grid = GridOf(pane);
+        var iconView = IconViewOf(pane);
+        var gridSelection = grid.SelectedItems.Cast<FileItem>().ToArray();
+        var iconSelection = iconView.SelectedItems.Cast<FileItem>().ToArray();
+
+        // Remember the top visible row by reference. Reset changes indices
+        // and the icon panel intentionally resets its offset to zero.
+        var icons = _settings.ViewMode == ViewMode.Icons;
+        var scroll = FindVisualChild<ScrollViewer>(icons ? iconView : grid);
+        var columns = 1;
+        var rowHeight = 1.0;
+        if (icons && FindVisualChild<VirtualizingIconWrapPanel>(iconView) is { } panel)
+        {
+            columns = panel.ColumnCount;
+            var rowCount = Math.Max(1, (target.Count + columns - 1) / columns);
+            rowHeight = Math.Max(1.0, panel.ExtentHeight / rowCount);
+        }
+        var offset = scroll?.VerticalOffset ?? 0;
+        var topIndex = (int)(offset / rowHeight) * columns;
+        var topItem = offset > 0 && topIndex < target.Count ? target[topIndex] : null;
+        var anchor = pane == ActivePane && _listingAnchorIndex >= 0 && _listingAnchorIndex < target.Count
+            ? target[_listingAnchorIndex] : null;
+        var lead = pane == ActivePane && _listingLeadIndex >= 0 && _listingLeadIndex < target.Count
+            ? target[_listingLeadIndex] : null;
+        var currentCell = grid.CurrentCell;
+
+        var syncing = _syncingSelection;
+        _syncingSelection = true;
+        try
+        {
+            target.ReplaceAll(rows);
+            if (currentCell.IsValid && currentCell.Item is FileItem current
+                && !ReferenceEquals(grid.CurrentItem, current))
+            {
+                grid.CurrentCell = currentCell;
+            }
+            RestoreSearchSelection(grid.SelectedItems, gridSelection);
+            RestoreSearchSelection(iconView.SelectedItems, iconSelection);
+        }
+        finally
+        {
+            _syncingSelection = syncing;
+        }
+
+        if (pane == ActivePane)
+        {
+            _listingAnchorIndex = anchor is null ? -1 : Array.IndexOf(rows, anchor);
+            _listingLeadIndex = lead is null ? -1 : Array.IndexOf(rows, lead);
+        }
+        if (topItem is not null && scroll is not null)
+        {
+            var newIndex = Array.IndexOf(rows, topItem);
+            if (newIndex >= 0)
+            {
+                scroll.ScrollToVerticalOffset(newIndex / columns * rowHeight + offset % rowHeight);
+            }
+        }
+        else if (offset == 0)
+        {
+            scroll?.ScrollToVerticalOffset(0);
+        }
+    }
+
+    private static void RestoreSearchSelection(System.Collections.IList actual, FileItem[] expected)
+    {
+        // WPF usually preserves selected references itself on Reset. Avoid
+        // clearing and reselecting a potentially large multi-selection then.
+        if (actual.Count == expected.Length
+            && (expected.Length == 0 || actual.Cast<FileItem>().ToHashSet().SetEquals(expected))) return;
+        actual.Clear();
+        foreach (var item in expected)
+        {
+            actual.Add(item);
+        }
+    }
+
+    private static async IAsyncEnumerable<FileItem[]> EnumerateMatchBatchesAsync(
+        SearchOrderSession session,
         string root,
         string query,
         bool showHidden,
@@ -336,9 +530,38 @@ public partial class MainWindow
 
         try
         {
-            await foreach (var item in channel.Reader.ReadAllAsync(token))
+            var published = 0;
+            while (await channel.Reader.WaitToReadAsync(token))
             {
-                yield return item;
+                var capacity = session.SortRequested
+                    ? Math.Max(SubfolderSearchBatch, published / 2)
+                    : SubfolderSearchBatch;
+                var batch = new List<FileItem>(Math.Min(capacity, 4096));
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(SubfolderStatusInterval);
+
+                try
+                {
+                    do
+                    {
+                        while (batch.Count < capacity && !deadline.IsCancellationRequested
+                            && channel.Reader.TryRead(out var item))
+                        {
+                            batch.Add(item);
+                        }
+                    }
+                    while (batch.Count < capacity && !deadline.IsCancellationRequested
+                        && await channel.Reader.WaitToReadAsync(deadline.Token));
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
+                {
+                    // Publish a partial batch even when the walker is blocked
+                    // in a directory with no matches, or on a slow share.
+                }
+
+                if (batch.Count == 0) continue;
+                published += batch.Count;
+                yield return batch.ToArray();
             }
         }
         finally
@@ -525,6 +748,11 @@ public partial class MainWindow
 
         var items = ItemsOf(pane);
         var affected = new SearchPathSet(affectedPaths);
+        if (_searchOrderSession is { } session)
+        {
+            session.PrunePaths.UnionWith(affectedPaths);
+            session.Revision++;
+        }
         var removed = 0;
         for (var i = items.Count - 1; i >= 0; i--)
         {
@@ -562,6 +790,20 @@ public partial class MainWindow
         }
 
         var items = ItemsOf(pane);
+        if (!items.Contains(renamed))
+        {
+            return null;
+        }
+        var session = _searchOrderSession!;
+        // Old paths normally fail the existence check. A case-only rename
+        // still resolves on Windows, so exclude only the obsolete spelling.
+        session.PrunePaths.Add(renamed.FullPath);
+        session.CaseOnlyRenamedPaths.Remove(newFullPath);
+        if (string.Equals(renamed.FullPath, newFullPath, StringComparison.OrdinalIgnoreCase))
+        {
+            session.CaseOnlyRenamedPaths.Add(renamed.FullPath);
+        }
+        session.Revision++;
         var root = _subfolderSearchRoot;
         var oldPath = renamed.FullPath;
         var oldPrefix = oldPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -603,6 +845,11 @@ public partial class MainWindow
             }
         }
 
+        if (session.RequestedSort is { } comparer)
+        {
+            session.OrderDirty = true;
+            RequestSearchSort(comparer);
+        }
         return replacement;
     }
 
@@ -643,6 +890,7 @@ public partial class MainWindow
         _subfolderSearchCts = null;
         _subfolderSearchActive = false;
         _subfolderSearchShown = false;
+        _searchOrderSession = null;
         _subfolderSearchProgress = null;
         StopSearchStatusTimer();
     }

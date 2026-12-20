@@ -123,6 +123,29 @@ public partial class MainWindow
         }
     }
 
+    private readonly Dictionary<Pane, FileItemComparer> _paneSorts = new();
+    private readonly HashSet<Pane> _searchOrderedPanes = new();
+
+    private void SuspendListingSort(Pane pane)
+    {
+        _searchOrderedPanes.Add(pane);
+        if (CollectionViewSource.GetDefaultView(GridOf(pane).ItemsSource) is ListCollectionView view
+            && view.CustomSort is not null)
+        {
+            view.CustomSort = null;
+        }
+    }
+
+    private void RestoreListingSort(Pane pane)
+    {
+        if (_searchOrderedPanes.Remove(pane)
+            && _paneSorts.TryGetValue(pane, out var comparer)
+            && CollectionViewSource.GetDefaultView(GridOf(pane).ItemsSource) is ListCollectionView view)
+        {
+            view.CustomSort = comparer;
+        }
+    }
+
     private void Grid_Sorting(object sender, DataGridSortingEventArgs e)
     {
         if (sender is not DataGrid grid)
@@ -145,9 +168,17 @@ public partial class MainWindow
         }
         e.Column.SortDirection = direction;
 
-        if (CollectionViewSource.GetDefaultView(grid.ItemsSource) is ListCollectionView view)
+        var pane = PaneOf(grid);
+        var comparer = new FileItemComparer(e.Column.SortMemberPath ?? "Name", direction);
+        _paneSorts[pane] = comparer;
+        if (IsPaneInSearchMode(pane))
         {
-            view.CustomSort = new FileItemComparer(e.Column.SortMemberPath ?? "Name", direction);
+            RequestSearchSort(comparer);
+        }
+        else if (!_searchOrderedPanes.Contains(pane)
+            && CollectionViewSource.GetDefaultView(grid.ItemsSource) is ListCollectionView view)
+        {
+            view.CustomSort = comparer;
         }
     }
 

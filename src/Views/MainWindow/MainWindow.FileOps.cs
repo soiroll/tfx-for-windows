@@ -955,7 +955,8 @@ public partial class MainWindow
         var nameColumn = grid == LeftGrid ? LeftNameColumn : RightNameColumn;
         grid.IsReadOnly = false;
         grid.CurrentCell = new DataGridCellInfo(item, nameColumn);
-        grid.BeginEdit();
+        if (!grid.BeginEdit())
+            grid.IsReadOnly = true;
     }
 
     private void Grid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
