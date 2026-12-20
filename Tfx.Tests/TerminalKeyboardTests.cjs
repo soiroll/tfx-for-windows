@@ -35,6 +35,8 @@ function createPage(realShell) {
       this.selection = '';
       this.cols = 80;
       this.rows = 24;
+      this.writes = [];
+      this.resets = 0;
       if (realShell && !options.disableStdin) {
         this._core = realShell._core;
         this.onData = callback => realShell.onData(callback);
@@ -53,6 +55,8 @@ function createPage(realShell) {
     onData(callback) { this.data = callback; }
     attachCustomKeyEventHandler(callback) { this.key = callback; }
     focus() { this.focuses++; }
+    write(bytes, callback) { this.writes.push({ bytes: Array.from(bytes), callback }); }
+    reset() { this.resets++; }
     hasSelection() { return !!this.selection; }
     getSelection() { return this.selection; }
     clearSelection() { this.selection = ''; }
@@ -82,6 +86,44 @@ function createPage(realShell) {
   messages.length = 0;
   return { terminals, messages, copies, element, host, get clipboardReads() { return clipboardReads; } };
 }
+
+test('Shell acknowledges each batch only after xterm parsing', () => {
+  const page = createPage();
+  const shell = page.terminals[0];
+  page.host({ type: 'shellStart', sessionId: 'first', sequence: 0 });
+  assert.equal(shell.resets, 0);
+  assert.equal(page.messages.length, 0);
+  shell.writes.shift().callback();
+  assert.equal(shell.resets, 1);
+  assert.deepEqual(page.messages.pop(), { type: 'shellAck', sessionId: 'first', sequence: 0 });
+
+  page.host({ type: 'shellBatch', sessionId: 'first', sequence: 1, dataB64: 'G1s=' });
+  assert.equal(page.messages.length, 0);
+  const write = shell.writes.shift();
+  assert.deepEqual(write.bytes, [27, 91]);
+  write.callback();
+  assert.deepEqual(page.messages.pop(), { type: 'shellAck', sessionId: 'first', sequence: 1 });
+});
+
+test('New Shell resets behind a prior session write and ignores stale batches', () => {
+  const page = createPage();
+  const shell = page.terminals[0];
+  page.host({ type: 'shellStart', sessionId: 'first', sequence: 0 });
+  shell.writes.shift().callback();
+  page.messages.length = 0;
+  page.host({ type: 'shellBatch', sessionId: 'first', sequence: 1, dataB64: 'YQ==' });
+  page.host({ type: 'reset' });
+  page.host({ type: 'shellStart', sessionId: 'second', sequence: 0 });
+  page.host({ type: 'shellBatch', sessionId: 'first', sequence: 2, dataB64: 'Yg==' });
+  assert.equal(shell.resets, 1);
+  assert.equal(shell.writes.length, 2);
+  shell.writes.shift().callback();
+  assert.deepEqual(page.messages.pop(), { type: 'shellAck', sessionId: 'first', sequence: 1 });
+  assert.equal(shell.resets, 1);
+  shell.writes.shift().callback();
+  assert.equal(shell.resets, 2);
+  assert.deepEqual(page.messages.pop(), { type: 'shellAck', sessionId: 'second', sequence: 0 });
+});
 
 function press(term, keyCode, properties = {}, expected = false) {
   const event = {

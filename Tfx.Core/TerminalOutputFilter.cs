@@ -94,6 +94,38 @@ public sealed class TerminalOutputFilter
     }
 
     /// <summary>
+    /// Releases an incomplete non-cwd escape at EOF. Partial cwd reports are
+    /// consumed just like completed reports and never exposed as visible data.
+    /// </summary>
+    public byte[] Finish()
+    {
+        byte[] remaining = [];
+        if (_oscInEscape)
+        {
+            remaining = [0x1b];
+        }
+        else if (_oscCollecting)
+        {
+            var body = Encoding.UTF8.GetString(CollectionsMarshal.AsSpan(_oscBytes));
+            // Prefixes of cwd notification codes are ambiguous until the next
+            // byte arrives. At EOF suppress them along with incomplete reports.
+            if (!body.StartsWith("7;", StringComparison.Ordinal)
+                && !body.StartsWith("9;9;", StringComparison.Ordinal)
+                && !"7;".StartsWith(body, StringComparison.Ordinal)
+                && !"9;9;".StartsWith(body, StringComparison.Ordinal))
+            {
+                remaining = _oscRaw.ToArray();
+            }
+        }
+        _oscInEscape = false;
+        _oscCollecting = false;
+        _oscSawEscInBody = false;
+        _oscBytes.Clear();
+        _oscRaw.Clear();
+        return remaining;
+    }
+
+    /// <summary>
     /// Ends the current OSC: if it is a cwd notification (OSC 7 / OSC 9;9) it is
     /// consumed (path captured, not forwarded); otherwise the raw sequence is
     /// passed through to the terminal unchanged.

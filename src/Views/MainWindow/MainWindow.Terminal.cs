@@ -15,6 +15,7 @@ namespace Tfx;
 public partial class MainWindow
 {
     private ConPty? _terminalPty;
+    private ShellSession? _terminalSession;
     private PathShell? _terminalDropShell;
     private WslPathDrop? _terminalWslDrop;
     private bool _terminalDropPending;
@@ -47,13 +48,16 @@ public partial class MainWindow
     private readonly List<byte> _cwdSyncBytes = new();
     private DispatcherTimer? _cwdSyncTimer;
 
-    // Passive cwd tracking via OSC 7 / OSC 9;9 escape sequences emitted by the
-    // shell (Windows Terminal integration, oh-my-posh, Starship, …). These are
-    // invisible control sequences, so the cwd is captured without printing any
-    // command to the prompt. Scanned on the PTY reader thread; the latest value
-    // is used by the "sync to terminal folder" button when no multiplexer query
-    // applies. State below is touched only on the single reader thread.
-    private readonly TerminalOutputFilter _terminalFilter = new();
+    // One output filter, bounded queue and WebView acknowledgement stream per
+    // shell. Only the output buffer is shared with the PTY reader thread.
+    private sealed class ShellSession
+    {
+        public string Id { get; } = Guid.NewGuid().ToString("N");
+        public ShellOutputBuffer Output { get; } = new();
+        public long Sequence { get; set; }
+        public bool Started { get; set; }
+        public TaskCompletionSource<bool>? Acknowledgement { get; set; }
+    }
 
     /// <summary>
     /// Shared WebView2 environment for both the terminal and the preview. The
@@ -335,6 +339,13 @@ public partial class MainWindow
         core.DownloadStarting += (_, e) => e.Cancel = true;
 
         core.WebMessageReceived += Terminal_WebMessageReceived;
+        core.ProcessFailed += (_, e) =>
+        {
+            if ((e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited
+                or CoreWebView2ProcessFailedKind.RenderProcessExited)
+                && _terminalSession is { } session)
+                AbortShell(session, e.ProcessFailedKind.ToString());
+        };
         core.NavigationStarting += (_, e) =>
         {
             if (!IsTerminalDocument(e.Uri))
@@ -374,6 +385,9 @@ public partial class MainWindow
         switch (msg.type)
         {
             case "loaded":
+                if (_terminalSession is { } previous)
+                    AbortShell(previous, "terminal page reloaded");
+                _terminalInitSent = false;
                 _terminalWebReady = true;
                 SendTerminalInit();
                 break;
@@ -384,7 +398,8 @@ public partial class MainWindow
                 break;
             case "input":
             case "focusReport":
-                if (!string.IsNullOrEmpty(msg.dataB64) && _terminalPty is not null)
+                if (!string.IsNullOrEmpty(msg.dataB64) && _terminalPty is not null
+                    && _terminalSession is { Started: true })
                 {
                     try
                     {
@@ -397,6 +412,16 @@ public partial class MainWindow
                         _terminalPty.WriteBytes(bytes);
                     }
                     catch { }
+                }
+                break;
+            case "shellAck":
+            case "shellError":
+                if (_terminalSession is { } session && msg.sessionId == session.Id
+                    && msg.sequence == session.Sequence)
+                {
+                    if (msg.type == "shellAck") session.Acknowledgement?.TrySetResult(true);
+                    else session.Acknowledgement?.TrySetException(
+                        new InvalidOperationException(msg.message ?? "script error"));
                 }
                 break;
             case "ready":
@@ -448,6 +473,8 @@ public partial class MainWindow
         public int cols { get; set; }
         public int rows { get; set; }
         public string? message { get; set; }
+        public string? sessionId { get; set; }
+        public long sequence { get; set; }
     }
 
     /// <summary>Sends the xterm init message with theme / font from config.toml.</summary>
@@ -558,17 +585,18 @@ public partial class MainWindow
         return theme;
     }
 
-    private void PostToTerminal(object message)
+    private bool PostToTerminal(object message)
     {
         if (Terminal.CoreWebView2 is null)
         {
-            return;
+            return false;
         }
         try
         {
             Terminal.CoreWebView2.PostWebMessageAsString(JsonSerializer.Serialize(message));
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 
     /// <summary>
@@ -607,45 +635,94 @@ public partial class MainWindow
         commandLine = InjectCwdReporting(commandLine, _terminalShellKind);
         try
         {
+            var session = new ShellSession();
+            _terminalSession = session;
             _terminalPty = new ConPty();
-            _terminalPty.OutputReceived += OnTerminalPtyOutput;
-            _terminalPty.Exited += OnTerminalExited;
+            _terminalPty.OutputReceived += session.Output.Write;
+            _terminalPty.Exited += session.Output.Complete;
+            _terminalPty.OutputFailed += session.Output.Fail;
             _terminalPty.Start(commandLine, cwd, _terminalCols, _terminalRows);
             _terminalDropShell = dropShell;
             _terminalWslDrop = wslDrop;
+            _ = DrainShellOutputAsync(session);
         }
         catch (Exception ex)
         {
             SetStatus(Loc.F("Terminal failed to start: {0}", ex.Message));
-            _terminalPty?.Dispose();
-            _terminalPty = null;
-            _terminalDropShell = null;
-            _terminalWslDrop = null;
+            DisposeTerminalIfAny();
         }
     }
 
-    /// <summary>PTY → xterm. Raw bytes are base64-encoded so they survive intact.</summary>
-    private void OnTerminalPtyOutput(byte[] data)
+    private async Task SendShellMessageAsync(ShellSession session, object message)
     {
-        // Capture the cwd from OSC 7 / OSC 9;9 and strip those sequences so the
-        // terminal never renders them — otherwise shells that emit them (prompt
-        // hooks, oh-my-posh, …) leave stray characters in the line during input.
-        // Runs on this single reader thread.
-        var visible = _terminalFilter.Filter(data);
-        if (visible.Length == 0)
+        var acknowledgement = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.Acknowledgement = acknowledgement;
+        if (!PostToTerminal(message))
+            throw new InvalidOperationException("terminal page unavailable");
+        try
         {
-            return;
+            await acknowledgement.Task.WaitAsync(TimeSpan.FromSeconds(15));
         }
-
-        var b64 = Convert.ToBase64String(visible);
-        Dispatcher.BeginInvoke(() =>
+        catch (TimeoutException) when (!_terminalPaneOpen)
         {
-            PostToTerminal(new { type = "output", dataB64 = b64 });
-            if (_cwdSyncPending)
+            // Chromium can throttle timers in a hidden WebView to minute
+            // intervals. The xterm write parser relies on those timers.
+            await acknowledgement.Task.WaitAsync(TimeSpan.FromSeconds(105));
+        }
+        session.Acknowledgement = null;
+    }
+
+    /// <summary>
+    /// Sends at most one batch at a time. The page acknowledges when xterm has
+    /// parsed it, keeping even xterm's asynchronous write buffer bounded.
+    /// </summary>
+    private async Task DrainShellOutputAsync(ShellSession session)
+    {
+        try
+        {
+            await SendShellMessageAsync(session, new { type = "shellStart", sessionId = session.Id, sequence = session.Sequence });
+            if (!ReferenceEquals(session, _terminalSession)) return;
+            session.Started = true;
+
+            while (await session.Output.WaitToReadAsync())
             {
-                TryParseCwdSync(visible);
+                // Yield to input and rendering even when the pipe continually
+                // has output ready. One operation for a batch, not every read.
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+                if (!ReferenceEquals(session, _terminalSession)) return;
+
+                var chunks = session.Output.TakeBatch();
+                if (chunks.Count == 0) continue;
+                using var batch = new MemoryStream();
+                foreach (var chunk in chunks)
+                {
+                    if (_cwdSyncPending) TryParseCwdSync(chunk);
+                    batch.Write(chunk);
+                }
+                var sequence = ++session.Sequence;
+                var b64 = Convert.ToBase64String(batch.GetBuffer(), 0, (int)batch.Length);
+                await SendShellMessageAsync(session,
+                    new { type = "shellBatch", sessionId = session.Id, sequence, dataB64 = b64 });
+                if (!ReferenceEquals(session, _terminalSession)) return;
             }
-        });
+
+            // EOF completes the channel. Reaching this point also guarantees
+            // that every batch sent to the page has been parsed by xterm.
+            // Keep the existing auto-hide behavior once parsing is finished;
+            // the next shell's start barrier clears the previous buffer.
+            if (ReferenceEquals(session, _terminalSession)) OnTerminalExited();
+        }
+        catch (Exception ex)
+        {
+            AbortShell(session, ex.Message);
+        }
+    }
+
+    private void AbortShell(ShellSession session, string reason)
+    {
+        if (!ReferenceEquals(session, _terminalSession)) return;
+        OnTerminalExited();
+        SetStatus(Loc.F("Terminal output interrupted: {0}", reason));
     }
 
     /// <summary>
@@ -654,7 +731,7 @@ public partial class MainWindow
     /// directly via <c>wtmux display-message</c> run as a separate process — no
     /// command is typed into the shell. Otherwise a built-in "print current
     /// directory" command is sent to the shell and its marked output is read in
-    /// <see cref="OnTerminalPtyOutput"/>.
+    /// <see cref="DrainShellOutputAsync"/>.
     /// </summary>
     private async void TerminalSyncCwd_Click(object sender, RoutedEventArgs e)
     {
@@ -683,7 +760,7 @@ public partial class MainWindow
         // OSC-tracked cwd is reliable only for a PowerShell foreground (tfx injects
         // the reporter there). A cmd / bash sub-shell doesn't update it, so its
         // value would be stale — fall through to that shell's own query instead.
-        var tracked = _terminalFilter.CurrentDirectory;
+        var tracked = _terminalSession?.Output.CurrentDirectory;
         if (activeKind == TerminalShellKind.PowerShell &&
             !string.IsNullOrEmpty(tracked) && Directory.Exists(tracked))
         {
@@ -1138,13 +1215,10 @@ public partial class MainWindow
 
     private void OnTerminalExited()
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            DisposeTerminalIfAny();
-            SetTerminalVisible(false);
-            _settings.ShowTerminalPane = false;
-            SaveSettings();
-        });
+        DisposeTerminalIfAny();
+        SetTerminalVisible(false);
+        _settings.ShowTerminalPane = false;
+        SaveSettings();
     }
 
     private string ResolveTerminalCwd()
@@ -1235,12 +1309,15 @@ public partial class MainWindow
         _terminalDropShell = null;
         _terminalWslDrop = null;
         _terminalDropGeneration++;
-        // Drop the tracked cwd so a fresh shell starts without a stale value.
-        _terminalFilter.ClearDirectory();
+        EndCwdSync();
+        // Invalidate the session before stopping its output publisher. Completing
+        // the channel wakes a reader blocked on backpressure during disposal.
+        var session = _terminalSession;
+        _terminalSession = null;
+        session?.Output.Stop();
+        session?.Acknowledgement?.TrySetCanceled();
         if (_terminalPty is not null)
         {
-            _terminalPty.OutputReceived -= OnTerminalPtyOutput;
-            _terminalPty.Exited -= OnTerminalExited;
             _terminalPty.Dispose();
             _terminalPty = null;
         }
@@ -1249,6 +1326,7 @@ public partial class MainWindow
     /// <summary>Full teardown including WebView lifecycle flags (window close).</summary>
     private void ShutdownTerminal()
     {
+        _terminalPaneOpen = false;
         _capturedOutput.Stop();
         DisposeTerminalIfAny();
         _terminalStarted = false;

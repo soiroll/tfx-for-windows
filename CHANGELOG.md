@@ -12,6 +12,7 @@
 - Git directory badge aggregation runs on the background worker before the results are applied to the file list.
 - File rows share the eight possible attribute labels, and the optional Owner column requests only owner information from Windows access control.
 - Captured command output is delivered to the terminal's Output tab in ordered batches, reducing dispatcher and WebView messages during verbose commands.
+- Interactive Shell output uses a bounded queue and waits for xterm's write acknowledgement before sending the next batch. Child-process exit initiates ConPTY closure while the output reader drains to EOF; the pane closes after the last acknowledged batch. Resize and native cleanup run on background threads.
 - Git approval discovery shares one storage-directory validation across a lexical ancestor search and runs off the UI thread. Each approval record is still checked individually and persistent approval is read again immediately before Git starts.
 - Recursive search with an active column sort now sorts new batches and merges them with published results on a worker. Column changes reorder the current result set in the background while preserving incremental display, selection and scroll position.
 - A new listing cancels superseded background directory refreshes, avoiding unnecessary enumeration and row construction after navigation or search.

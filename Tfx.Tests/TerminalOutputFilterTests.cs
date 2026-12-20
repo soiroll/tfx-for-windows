@@ -39,4 +39,19 @@ public class TerminalOutputFilterTests
         Assert.Equal(title, filter.Filter(title));
         Assert.Null(filter.CurrentDirectory);
     }
+
+    [Theory]
+    [InlineData("\u001b]", "")]
+    [InlineData("\u001b]9;9;private", "")]
+    [InlineData("\u001b]7;file:///private", "")]
+    [InlineData("\u001b]9;9", "")]
+    [InlineData("\u001b]0;title", "\u001b]0;title")]
+    [InlineData("\u001b", "\u001b")]
+    public void FinishPreservesPartialVisibleEscapes(string input, string expected)
+    {
+        var filter = new TerminalOutputFilter();
+        Assert.Empty(filter.Filter(Encoding.UTF8.GetBytes(input)));
+        Assert.Equal(Encoding.UTF8.GetBytes(expected), filter.Finish());
+        Assert.Empty(filter.Finish());
+    }
 }

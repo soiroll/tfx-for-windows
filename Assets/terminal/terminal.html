@@ -72,6 +72,7 @@
   var activeTab = "shell";
   var outputUsed = false;   // reveal the tab strip once Output has content
   var pendingActivate = null;  // tab requested before init finished
+  var shellSession = null;
   // Configured host shortcuts shared by the Shell and Output tabs.
   var focusFilesKey = null;
   var toggleTerminalKey = null;
@@ -309,6 +310,48 @@
     }
   }
 
+  function acknowledgeShell(msg, error) {
+    if (error) {
+      post({ type: "shellError", sessionId: msg.sessionId, sequence: msg.sequence,
+        message: String(error && error.stack || error) });
+    } else {
+      post({ type: "shellAck", sessionId: msg.sessionId, sequence: msg.sequence });
+    }
+  }
+
+  function startShell(msg) {
+    shellSession = msg.sessionId;
+    try {
+      if (!ready || !terms.shell) { throw new Error("Shell terminal unavailable"); }
+      // A prior session may have aborted with a write still being parsed.
+      // Queue the reset behind that write so old bytes cannot reach the new buffer.
+      terms.shell.write(new Uint8Array(0), function () {
+        if (shellSession !== msg.sessionId) { return; }
+        try {
+          terms.shell.reset();
+          pending.shell = [];
+          fitOne("shell");
+          acknowledgeShell(msg);
+        } catch (err) {
+          acknowledgeShell(msg, err);
+        }
+      });
+    } catch (err) {
+      acknowledgeShell(msg, err);
+    }
+  }
+
+  function writeShellBatch(msg) {
+    if (shellSession !== msg.sessionId) { return; }
+    try {
+      terms.shell.write(b64ToBytes(msg.dataB64), function () {
+        acknowledgeShell(msg);
+      });
+    } catch (err) {
+      acknowledgeShell(msg, err);
+    }
+  }
+
   function fitAll() {
     fitOne("shell");
     fitOne("output");
@@ -387,18 +430,16 @@
         case "init": init(msg.options); break;
         case "options": applyOptions(msg.options); break;
         case "output": write(target, b64ToBytes(msg.dataB64)); break;
+        case "shellStart": startShell(msg); break;
+        case "shellBatch": writeShellBatch(msg); break;
         case "fit": fitOne(activeTab); break;
         case "focus": activate("shell"); break;
         case "focusActive": if (terms[activeTab]) { terms[activeTab].focus(); } break;
         case "activate": activate(target, msg.focus); break;
         case "reset":
-          // Shell torn down (pane closed). Clear it and re-fit; the resulting
-          // onResize tells the host to spawn a fresh PTY on next open. Tab
-          // activation is left to the host (focus / activate messages) so a
-          // command-triggered open can land on the Output tab.
+          // Refit and report the dimensions to start a new PTY. The new shell
+          // resets its terminal via the ordered shellStart write barrier.
           if (terms.shell) {
-            terms.shell.reset();
-            pending.shell = [];
             fitOne("shell");
             post({ type: "resize", cols: terms.shell.cols, rows: terms.shell.rows });
           }

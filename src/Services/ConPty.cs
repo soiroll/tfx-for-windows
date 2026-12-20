@@ -24,29 +24,57 @@ internal sealed class ConPty : IDisposable
     private SafeFileHandle? _outputRead;           // child stdout -> we read
     private SafeFileHandle? _inputReadChild;       // child end of stdin
     private SafeFileHandle? _outputWriteChild;     // child end of stdout
-    private Process? _process;
+    private readonly object _consoleGate = new();
+    private ProcessWaitHandle? _processWait;
+    private int _processId;
+    private volatile bool _processExited = true;
     private FileStream? _writer;
-    private Thread? _readThread;
+    private bool _readerStarted;
+    private bool _writerStarted;
+    private bool _watcherStarted;
     private System.Threading.Channels.Channel<byte[]>? _writeQueue;
     private volatile bool _disposed;
+    private int _closeRequested;
+    private int _requestedSize;
+    private int _resizeScheduled;
+    private bool IsClosing => Volatile.Read(ref _closeRequested) != 0;
 
     /// <summary>Raised on a background thread with raw bytes read from the child.</summary>
     public event Action<byte[]>? OutputReceived;
 
-    /// <summary>Raised (background thread) when the child process exits / the pipe closes.</summary>
+    /// <summary>Raised on the reader thread only after the output pipe is drained.</summary>
     public event Action? Exited;
 
-    public bool IsRunning => _process is { HasExited: false };
+    /// <summary>Raised when output could not be read to its end.</summary>
+    public event Action<Exception>? OutputFailed;
+
+    public bool IsRunning => !_processExited && !IsClosing && !_disposed;
 
     /// <summary>PID of the shell process (0 if not started). Used to detect a
     /// multiplexer running inside this pane.</summary>
-    public int ProcessId => _process?.Id ?? 0;
+    public int ProcessId => _processId;
 
     /// <summary>
     /// Starts <paramref name="commandLine"/> in a new pseudo console of the
     /// given size, with <paramref name="workingDirectory"/> as its cwd.
     /// </summary>
     public void Start(string commandLine, string workingDirectory, short columns, short rows)
+    {
+        try
+        {
+            lock (_consoleGate)
+            {
+                StartCore(commandLine, workingDirectory, columns, rows);
+            }
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private void StartCore(string commandLine, string workingDirectory, short columns, short rows)
     {
         if (columns < 1) columns = 80;
         if (rows < 1) rows = 25;
@@ -75,7 +103,12 @@ internal sealed class ConPty : IDisposable
             throw new InvalidOperationException($"CreatePseudoConsole failed (0x{hr:X8}).");
         }
 
-        StartChild(commandLine, workingDirectory);
+        // ConPTY owns copies of the child pipe ends now. Retaining ours would
+        // prevent EOF, including when child creation fails.
+        _inputReadChild.Dispose();
+        _inputReadChild = null;
+        _outputWriteChild.Dispose();
+        _outputWriteChild = null;
 
         _writer = new FileStream(_inputWrite, FileAccess.Write);
         // Input is queued and written by a background task. Callers (key
@@ -86,8 +119,18 @@ internal sealed class ConPty : IDisposable
         _writeQueue = System.Threading.Channels.Channel.CreateUnbounded<byte[]>(
             new System.Threading.Channels.UnboundedChannelOptions { SingleReader = true });
         _ = Task.Run(WriteLoopAsync);
-        _readThread = new Thread(ReadLoop) { IsBackground = true, Name = "ConPty-read" };
-        _readThread.Start();
+        _writerStarted = true;
+
+        StartChild(commandLine, workingDirectory);
+        var readThread = new Thread(ReadLoop) { IsBackground = true, Name = "ConPty-read" };
+        readThread.Start();
+        _readerStarted = true;
+
+        // Watch the original CreateProcess handle, even if the shell has
+        // already exited. The output reader must run before closing ConPTY.
+        var watchThread = new Thread(WatchProcess) { IsBackground = true, Name = "ConPty-exit" };
+        watchThread.Start();
+        _watcherStarted = true;
     }
 
     private void StartChild(string commandLine, string workingDirectory)
@@ -96,12 +139,14 @@ internal sealed class ConPty : IDisposable
         InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref attrListSize);
         var attrList = Marshal.AllocHGlobal(attrListSize);
         var envBlock = IntPtr.Zero;
+        var initialized = false;
         try
         {
             if (!InitializeProcThreadAttributeList(attrList, 1, 0, ref attrListSize))
             {
                 throw new InvalidOperationException("InitializeProcThreadAttributeList failed.");
             }
+            initialized = true;
             if (!UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
                     _hpc, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero))
             {
@@ -132,41 +177,60 @@ internal sealed class ConPty : IDisposable
                 throw new InvalidOperationException($"CreateProcess failed ({Marshal.GetLastWin32Error()}).");
             }
 
-            _process = Process.GetProcessById(procInfo.dwProcessId);
-            // The ConPTY host (conhost) keeps the output pipe's write end open
-            // for its own lifetime, so the read loop never sees EOF when the
-            // shell exits (e.g. the user types `exit`). Watch the child process
-            // directly and raise Exited when it terminates.
             try
             {
-                _process.EnableRaisingEvents = true;
-                _process.Exited += (_, _) => RaiseExited();
+                _processWait = new ProcessWaitHandle(procInfo.hProcess);
+                _processId = procInfo.dwProcessId;
+                _processExited = false;
             }
             catch
             {
-                // If event wiring fails the read-loop EOF path is the fallback.
+                CloseHandle(procInfo.hProcess);
+                throw;
             }
-            // We don't need the child's primary thread/process handles from
-            // CreateProcess; close them so only the pseudo console keeps the
-            // child alive.
-            CloseHandle(procInfo.hThread);
-            CloseHandle(procInfo.hProcess);
-
-            // The child now owns its ends of the pipes; close ours so EOF
-            // propagates correctly when the child exits.
-            _inputReadChild?.Dispose();
-            _inputReadChild = null;
-            _outputWriteChild?.Dispose();
-            _outputWriteChild = null;
+            finally
+            {
+                CloseHandle(procInfo.hThread);
+            }
         }
         finally
         {
-            DeleteProcThreadAttributeList(attrList);
+            if (initialized) DeleteProcThreadAttributeList(attrList);
             Marshal.FreeHGlobal(attrList);
             if (envBlock != IntPtr.Zero)
             {
                 Marshal.FreeHGlobal(envBlock);
             }
+        }
+    }
+
+    private sealed class ProcessWaitHandle : WaitHandle
+    {
+        public ProcessWaitHandle(IntPtr handle) => SafeWaitHandle = new SafeWaitHandle(handle, ownsHandle: true);
+    }
+
+    private void WatchProcess()
+    {
+        var process = _processWait!;
+        try
+        {
+            process.WaitOne();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            lock (_consoleGate)
+            {
+                _processExited = true;
+                process.Dispose();
+                _processWait = null;
+            }
+            // conhost retains the write end until its own shutdown. Initiate
+            // closure independently of the reader, which must keep draining.
+            RequestClose();
         }
     }
 
@@ -207,55 +271,39 @@ internal sealed class ConPty : IDisposable
 
     private void ReadLoop()
     {
+        Exception? failure = null;
         try
         {
             using var reader = new FileStream(_outputRead!, FileAccess.Read);
             var buffer = new byte[4096];
-            while (!_disposed)
+            while (true)
             {
-                int read;
-                try
-                {
-                    read = reader.Read(buffer, 0, buffer.Length);
-                }
-                catch
-                {
-                    break;
-                }
+                var read = reader.Read(buffer, 0, buffer.Length);
                 if (read <= 0)
                 {
                     break;
                 }
+                // On explicit disposal, drain/discard until EOF so an older
+                // Windows ClosePseudoConsole call cannot deadlock on output.
+                if (_disposed) continue;
                 var chunk = new byte[read];
                 Array.Copy(buffer, chunk, read);
                 OutputReceived?.Invoke(chunk);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Pipe closed / process gone — fall through to Exited.
+            failure = ex;
         }
         finally
         {
-            RaiseExited();
-        }
-    }
-
-    private int _exitedRaised;
-
-    /// <summary>
-    /// Fires <see cref="Exited"/> exactly once, whether triggered by the
-    /// process-exit event or the read-loop EOF. Suppressed during Dispose.
-    /// </summary>
-    private void RaiseExited()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-        if (Interlocked.Exchange(ref _exitedRaised, 1) == 0)
-        {
-            Exited?.Invoke();
+            try { _outputRead?.Dispose(); } catch { }
+            RequestClose();
+            if (!_disposed)
+            {
+                if (failure is null) Exited?.Invoke();
+                else OutputFailed?.Invoke(failure);
+            }
         }
     }
 
@@ -269,7 +317,7 @@ internal sealed class ConPty : IDisposable
     /// </summary>
     public void WriteBytes(byte[] bytes)
     {
-        if (_writeQueue is null || _disposed || bytes.Length == 0)
+        if (_writeQueue is null || IsClosing || _disposed || bytes.Length == 0)
         {
             return;
         }
@@ -281,9 +329,9 @@ internal sealed class ConPty : IDisposable
         var reader = _writeQueue!.Reader;
         try
         {
-            while (await reader.WaitToReadAsync().ConfigureAwait(false))
+            while (!IsClosing && await reader.WaitToReadAsync().ConfigureAwait(false))
             {
-                while (reader.TryRead(out var bytes))
+                while (!IsClosing && reader.TryRead(out var bytes))
                 {
                     _writer!.Write(bytes, 0, bytes.Length);
                 }
@@ -295,55 +343,143 @@ internal sealed class ConPty : IDisposable
             // Child likely exited / pipe closed; remaining queued input is
             // dropped along with the session.
         }
+        finally
+        {
+            _writeQueue?.Writer.TryComplete();
+            try { _writer?.Dispose(); } catch { }
+            while (reader.TryRead(out _)) { }
+        }
     }
 
     /// <summary>Resizes the pseudo console grid (called when the terminal view is resized).</summary>
     public void Resize(short columns, short rows)
     {
-        if (_hpc == IntPtr.Zero || _disposed)
-        {
-            return;
-        }
+        if (IsClosing || _disposed) return;
         if (columns < 1) columns = 1;
         if (rows < 1) rows = 1;
-        ResizePseudoConsole(_hpc, new COORD { X = columns, Y = rows });
+        Interlocked.Exchange(ref _requestedSize, (rows << 16) | (ushort)columns);
+        ScheduleResize();
+    }
+
+    private void ScheduleResize()
+    {
+        if (Interlocked.Exchange(ref _resizeScheduled, 1) == 0)
+            _ = Task.Run(ResizeLoop);
+    }
+
+    private void ResizeLoop()
+    {
+        try
+        {
+            while (!IsClosing)
+            {
+                var size = Interlocked.Exchange(ref _requestedSize, 0);
+                if (size == 0) return;
+                // Native resize may wait for conhost to drain output. The UI
+                // stays free to service the bounded output queue meanwhile.
+                lock (_consoleGate)
+                {
+                    if (IsClosing || _hpc == IntPtr.Zero) return;
+                    ResizePseudoConsole(_hpc, new COORD { X = (short)size, Y = (short)(size >> 16) });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _resizeScheduled, 0);
+            if (!IsClosing && Volatile.Read(ref _requestedSize) != 0) ScheduleResize();
+        }
     }
 
     /// <summary>
-    /// Closes the pseudo console (which signals the child to exit), then releases
-    /// pipes and kills the child process tree if it is still alive. Idempotent.
+    /// Stops publishing output and schedules native cleanup without waiting
+    /// for ConPTY or either pipe on the caller's thread. Idempotent.
     /// </summary>
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
         _disposed = true;
+        RequestClose();
+    }
 
-        // Closing the pseudo console signals the child to exit.
-        if (_hpc != IntPtr.Zero)
+    private void RequestClose()
+    {
+        if (Interlocked.Exchange(ref _closeRequested, 1) != 0) return;
+        _writeQueue?.Writer.TryComplete();
+        // Start a dedicated thread even at application shutdown; a pool task
+        // might never begin if the dispatcher promptly terminates.
+        var closeThread = new Thread(CloseConsole) { IsBackground = true, Name = "ConPty-close" };
+        closeThread.Start();
+    }
+
+    private void CloseConsole()
+    {
+        IntPtr hpc;
+        lock (_consoleGate)
         {
-            ClosePseudoConsole(_hpc);
+            hpc = _hpc;
             _hpc = IntPtr.Zero;
         }
-
-        _writeQueue?.Writer.TryComplete();
-        try { _writer?.Dispose(); } catch { }
-        try { _outputRead?.Dispose(); } catch { }
-        try { _inputWrite?.Dispose(); } catch { }
+        // The reader and writer own their streams once started. In particular
+        // keep the reader alive during ClosePseudoConsole (synchronous before
+        // Windows 11 24H2; later versions can return before EOF).
         try { _inputReadChild?.Dispose(); } catch { }
         try { _outputWriteChild?.Dispose(); } catch { }
-
+        if (!_readerStarted)
+        {
+            try { _outputRead?.Dispose(); } catch { }
+        }
+        if (!_writerStarted)
+        {
+            try { _writer?.Dispose(); } catch { }
+            try { _inputWrite?.Dispose(); } catch { }
+        }
         try
         {
-            if (_process is { HasExited: false })
+            if (hpc != IntPtr.Zero) ClosePseudoConsole(hpc);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            SafeWaitHandle? processHandle = null;
+            var pinned = false;
+            lock (_consoleGate)
             {
-                _process.Kill(entireProcessTree: true);
+                // Keep the original process handle alive while resolving its
+                // PID, preventing a recycled PID from selecting another process.
+                try
+                {
+                    if (_processWait is { } wait && !wait.WaitOne(0))
+                    {
+                        processHandle = wait.SafeWaitHandle;
+                        processHandle.DangerousAddRef(ref pinned);
+                    }
+                }
+                catch { }
+                if (!_watcherStarted)
+                {
+                    _processWait?.Dispose();
+                    _processWait = null;
+                    _processExited = true;
+                }
+            }
+            if (pinned)
+            {
+                try
+                {
+                    using var process = Process.GetProcessById(_processId);
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                }
+                catch { }
+                finally { processHandle!.DangerousRelease(); }
             }
         }
-        catch { }
-        _process?.Dispose();
     }
 
     // ─── Win32 ────────────────────────────────────────────────────────────

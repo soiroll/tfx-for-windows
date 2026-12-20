@@ -23,6 +23,8 @@
     <Compile Include="..\src\Services\JobObject.cs" Link="JobObject.cs" />
     <Compile Include="..\src\Services\GitApprovalStore.cs" Link="GitApprovalStore.cs" />
     <Compile Include="..\src\Services\CommandApproval.cs" Link="CommandApproval.cs" />
+    <Compile Include="..\src\Services\ConPty.cs" Link="ConPty.cs" />
+    <Compile Include="..\src\Services\InstanceLink.cs" Link="InstanceLink.cs" />
     <EmbeddedResource Include="..\App.xaml" LogicalName="Tfx.App.xaml" />
   </ItemGroup>
 

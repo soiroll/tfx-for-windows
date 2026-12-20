@@ -177,6 +177,7 @@ internal static class Loc
         ["Configuration errors"] = "設定エラー",
         ["Failed to open editor: {0}"] = "エディターの起動に失敗しました: {0}",
         ["Terminal failed to start: {0}"] = "ターミナルの起動に失敗しました: {0}",
+        ["Terminal output interrupted: {0}"] = "ターミナルの出力が中断されました: {0}",
         ["WSL path drops require absolute Windows drive paths or paths in the configured WSL distribution."] = "WSL へのパス入力には Windows のドライブ絶対パス、または設定された WSL ディストリビューション内のパスが必要です。",
         ["WSL path drops require Bash, sh, or Zsh as the default shell."] = "WSL へのパス入力には既定のシェルとして Bash、sh、Zsh のいずれかが必要です。",
         ["Could not translate paths in WSL."] = "WSL でパスを変換できませんでした。",
