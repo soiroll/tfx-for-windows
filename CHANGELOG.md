@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Performance and responsiveness
+
+- Folder navigation validates the destination in the background. The latest request wins, and history is updated only when the destination is valid. Back and Forward validate saved paths when used, so an offline previous folder does not delay a new navigation.
+- Directory reloads and recursive search invalidate older listing results. Automatic refresh coalesces file-system notifications and retains a pending refresh while another load or an editing operation is in progress.
+- Folder-tree reveal and manual expansion share background directory enumeration. Unchanged child sequences avoid rebuilding the tree, and surviving nodes retain their expansion state.
+- Recursive search creates one row per match, reuses batch and file-type metadata, and updates the item count without scanning the entire result set. Incremental selection and result display are preserved.
+- The persistent preview stops loading while hidden and cancels superseded renders. A PDF disk-cache hit no longer encodes and writes the same cached image again.
+- Git directory badge aggregation runs on the background worker before the results are applied to the file list.
+
 ### Security
 
 - Automatic Git status and branch refresh are disabled by default; each working-tree root must be listed in `[git].trustedRoots`.

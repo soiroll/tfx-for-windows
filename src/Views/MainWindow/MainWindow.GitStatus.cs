@@ -222,15 +222,27 @@ public partial class MainWindow
             // process spawn itself (before its first await) would otherwise run
             // synchronously on the caller. This handler is invoked on the UI
             // thread for every navigation, tab switch and external change.
-            result = await Task.Run(() => GitStatusReader.ReadAsync(path, approval, configuredExecutable, process =>
+            result = await Task.Run(async () =>
             {
-                // Serialize process creation with the UI's revocation.
-                lock (_gitApprovalLock)
+                var fetched = await GitStatusReader.ReadAsync(path, approval, configuredExecutable, process =>
                 {
-                    token.ThrowIfCancellationRequested();
-                    return GetGitApproval(root) == approval && process.Start();
+                    // Serialize process creation with the UI's revocation.
+                    lock (_gitApprovalLock)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        return GetGitApproval(root) == approval && process.Start();
+                    }
+                }, token);
+                token.ThrowIfCancellationRequested();
+                // Directory aggregation can visit hundreds of thousands of paths.
+                // Publish only after it is materialized on the worker thread.
+                if (fetched.Status is { } status)
+                {
+                    using var trace = PerformanceTrace.Begin("Git directory badges");
+                    _ = status.DirectoryBadges;
                 }
-            }, token), token);
+                return fetched;
+            }, token);
         }
         catch (OperationCanceledException)
         {

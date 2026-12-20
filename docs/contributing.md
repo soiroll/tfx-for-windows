@@ -115,11 +115,29 @@ Enable runtime tracing in the application itself by either:
 - Setting the environment variable `TFX_PERFORMANCE_LOGS=1` before launching `Tfx.exe` / `dotnet run`. The env var wins over the in-app setting so CI and scripted runs do not have to flip a flag.
 - Toggling the persisted setting `ShowPerformanceLogs` in `settings.json` beside `Tfx.exe`.
 
-When tracing is on, `PerformanceTrace.Begin(...)` and `Measure(...)` calls in hot paths (`DirectoryLoader.Load`, `PreviewLoader.Load`, `ApplySearchFilter`, `CsvParser.Parse`, `JsonPrettyPrinter.TryPrettyPrint`) print one line each to `Debug` and the console:
+When tracing is on, `PerformanceTrace.Begin(...)` and `Measure(...)` calls in hot paths (`DirectoryLoader.Load`, `Directory refresh UI apply`, `PreviewLoader.Load`, `git status`, `Git directory badges`, `CsvParser.Parse`, `JsonPrettyPrinter`) print one line each to `Debug` and the console:
 
 ```text
 [tfx perf] DirectoryLoader.Load(Downloads)               12.345 ms
 ```
+
+### Responsiveness regression checks
+
+The file-pane listing and navigation are coordinated separately on the WPF dispatcher. A navigation request owns a generation until its destination has been validated. A listing generation is invalidated by a new full load, a tab change or a search; older asynchronous results cannot replace the current listing, even when the path returns to its original value. A background refresh of the current folder does not cancel a pending navigation request. The refresh-request state in `Tfx.Core/RefreshRequests.cs` retains one follow-up request while refresh work is blocked or running.
+
+Use the same Release build configuration, machine, dataset and sort order for both sides of a performance comparison. Record median and high-percentile UI latency, elapsed time to the first visible result and completion, and process memory. Separate cold and warm caches. The following checks also cover UI behavior that the cross-platform test project cannot exercise.
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Navigate A → B → A while B is slow; switch tabs or start a search while validation is pending | Only the current navigation and listing can update the pane. History changes after successful validation. A failed Back or Forward leaves the history intact. |
+| Watch a large folder while creating or renaming files in a burst, including during a full reload, rename editor or open context menu | The dispatcher receives coalesced notifications. Once the pane is available, the final state appears without replacing search results. Surviving selected rows remain selected. |
+| Expand a large directory tree while the active pane reveals the same path, then collapse or navigate away | Shared background enumeration avoids duplicate concurrent reads. A stale reveal does not select or reopen nodes after the user changes direction. Metadata-only refresh leaves existing nodes in place. |
+| Search a disposable tree with 10,000 or more matches, with a column sort active | Results appear incrementally, progress remains responsive, and selection/navigation/rename still work. Escape or a new search cancels the old producer. |
+| Hide the persistent preview, move through large text/image/PDF files, then reopen the preview | No persistent preview decoding while hidden; reopening shows the current selection. Quick preview remains available. Explicit external-image consent stays scoped to its render. |
+| Reopen a previously cached PDF after restarting the application | The disk cache is read and its access timestamp updated without a duplicate PNG encoding/write. |
+| Open an explicitly approved repository with many changed files | Directory badge aggregation runs off the dispatcher; badges remain correct and approval/revocation checks still apply. |
+
+Further performance work needs a separate design for native terminal process-exit and output-pipe completion ordering before bounded output batching can be introduced. Git approval-store reads remain fresh across requests to preserve revocation and file-identity checks. Large sorted search results retain incremental selection semantics; replacing them with bulk collection resets would require explicit selection and scroll restoration. These areas require Windows profiling and acceptance checks before changing their contracts.
 
 ---
 
