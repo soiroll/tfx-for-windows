@@ -24,6 +24,7 @@
 
 ### Maintenance
 
+- PDF preview cache and crash logs are stored under `data/` beside `Tfx.exe` when writable, with their former per-user AppData locations as fallbacks. Existing data is left in place. WebView2 user data and approval stores remain per user.
 - Clipboard paste and drag-and-drop share the same source selection and in-place copy checks.
 
 ### Security

@@ -10,6 +10,19 @@ Session state such as window placement, the last-opened paths, pinned folders, c
 
 To carry over settings from an earlier version, close tfx and copy `config.toml` and `settings.json` from `%APPDATA%\tfx\` to the folder containing the new `Tfx.exe`. If your configuration uses `{scripts}`, copy the `scripts` folder as well.
 
+## Application data
+
+The executable directory also contains a `data` folder for generated data. Each location is selected when first needed. If its executable-side directory cannot be created or written to, tfx uses the corresponding per-user AppData location.
+
+| Data | Preferred location beside `Tfx.exe` | Fallback |
+| --- | --- | --- |
+| PDF preview image cache (200 entries max) | `data/pdf-cache/` | `%LOCALAPPDATA%\tfx\pdf-cache` |
+| Crash log | `data/logs/crash.log` | `%APPDATA%\tfx\crash.log` |
+
+Existing AppData is left in place without automatic migration. New executable-side caches are built on demand. Git and user-command remembered approvals remain in their private per-user stores under `%LOCALAPPDATA%\Tfx`. WebView2 user data for the shared terminal and HTML/Markdown preview stays under `%LOCALAPPDATA%\tfx\WebView2`, because the terminal relies on trusted browser state.
+
+Use a private, writable local folder for portable installations. Generated data may contain PDF preview images or crash details, may occupy substantial disk space, and can be included in backups or copies of the installation folder. Other users with access to the folder may read or change it. Omit generated data when distributing an installation to others. Close tfx before copying or deleting its data folder. Deleting the PDF cache causes it to be rebuilt. Keep portable installations outside generated build output directories, which can be replaced during a rebuild.
+
 ## Editing and Live Reload
 
 The title-bar gear button opens the settings menu (**Edit config file...** / **Editor Settings...** / **Terminal Settings...**); the same entries are on the file-pane context menu. **Edit config file...** — or the `editConfig` shortcut (default `Ctrl+,`) — opens `config.toml` in an editor, chosen in this order:

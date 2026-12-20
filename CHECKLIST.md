@@ -164,7 +164,11 @@
 - [ ] 画像ファイル（.png, .jpg, .gif, .bmp ... ）が表示
 - [ ] PDF ファイルの先頭ページが鮮明にプレビューされる（外部 `pdftoppm` インストール時は Job Object 隔離で実行、未インストール時は `Windows.Data.Pdf` でフォールバック）
 - [ ] OneDrive / Google Drive 同期下の PDF も問題なくプレビューできる（CFAPI エラー回避）
-- [ ] 一度プレビューした PDF を tfx 再起動後に開いても即時表示される（`%LocalAppData%\tfx\pdf-cache\` ディスクキャッシュヒット）
+- [ ] 一度プレビューした PDF を tfx 再起動後に開いても即時表示される（`data/pdf-cache` ディスクキャッシュヒット）
+- [ ] 書き込み可能な exe フォルダーから、異なる作業ディレクトリを指定して起動しても `data/pdf-cache` が exe 隣に作られる
+- [ ] exe 側に書き込めない場合は従来の AppData にフォールバックし、PDF プレビューが利用できる
+- [ ] クラッシュログが `data/logs/crash.log` に記録され、書き込めない場合は従来の `%APPDATA%\tfx\crash.log` に記録される
+- [ ] 旧 AppData のデータは自動移行・削除されず、WebView2 と Git・ユーザー定義コマンドの永続承認の保存先も維持される
 - [ ] `PdfPreviewMaxBytes` を超える PDF はスキップされ、情報表示のみとなる（既定 500MB）
 - [ ] `EnablePdfPreview=false` で PDF プレビュー機能を完全 OFF にできる
 - [ ] `PdfRendererPath` で任意の `pdftoppm.exe` を絶対パス指定できる（ベンダ照合に合格すれば）
