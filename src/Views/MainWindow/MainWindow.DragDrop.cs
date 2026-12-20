@@ -373,9 +373,7 @@ public partial class MainWindow
 
         // Skip items that are already in the destination folder (dragging within
         // the same folder), which would otherwise be a no-op move or a self-copy.
-        var sources = paths
-            .Where(p => !(move && FsHelpers.SamePath(Path.GetDirectoryName(p) ?? "", destination)))
-            .ToArray();
+        var sources = FileTransferSelection.FilterSources(paths, destination, move, FsHelpers.SamePath);
         if (sources.Length == 0)
         {
             return;
@@ -384,8 +382,7 @@ public partial class MainWindow
         // A copy whose sources all live in the destination folder is an in-place
         // copy → auto-rename to "name - Copy" (Explorer behavior) instead of the
         // shell's "source and destination are the same" skip/cancel error.
-        var sameFolderCopy = !move &&
-            sources.All(p => FsHelpers.SamePath(Path.GetDirectoryName(p) ?? "", destination));
+        var sameFolderCopy = FileTransferSelection.IsSameFolderCopy(sources, destination, move, FsHelpers.SamePath);
 
         CopyOrMoveWithProgress(sources, destination, move, sameFolderCopy);
     }

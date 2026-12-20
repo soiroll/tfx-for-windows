@@ -263,9 +263,7 @@ public partial class MainWindow
             ?? files.All(f => _cutBuffer.Contains(f, StringComparer.OrdinalIgnoreCase));
 
         // Skip items already in the destination folder for a move (self-move).
-        var sources = files
-            .Where(f => !(move && FsHelpers.SamePath(Path.GetDirectoryName(f) ?? "", destination)))
-            .ToArray();
+        var sources = FileTransferSelection.FilterSources(files, destination, move, FsHelpers.SamePath);
 
         _cutBuffer = [];
         if (sources.Length == 0)
@@ -276,8 +274,7 @@ public partial class MainWindow
         // A copy whose sources all live in the destination folder is an in-place
         // copy → auto-rename to "name - Copy" (Explorer behavior) instead of the
         // shell's "source and destination are the same" skip/cancel error.
-        var sameFolderCopy = !move &&
-            sources.All(f => FsHelpers.SamePath(Path.GetDirectoryName(f) ?? "", destination));
+        var sameFolderCopy = FileTransferSelection.IsSameFolderCopy(sources, destination, move, FsHelpers.SamePath);
 
         // Run through the same shell-operation path as drag-and-drop (a dedicated
         // STA thread). That reliably shows the Windows standard progress and
