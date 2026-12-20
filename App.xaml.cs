@@ -70,8 +70,9 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Logs unhandled exceptions to <c>%APPDATA%\tfx\crash.log</c> so crashes that
-    /// otherwise terminate silently can be diagnosed. Covers UI-thread exceptions,
+    /// Logs unhandled exceptions to <c>data\logs\crash.log</c> beside the executable
+    /// (falling back to <c>%APPDATA%\tfx\crash.log</c>) so crashes that otherwise
+    /// terminate silently can be diagnosed. Covers UI-thread exceptions,
     /// fatal/native exceptions (AccessViolation etc. via the AppDomain hook), and
     /// unobserved task exceptions.
     /// </summary>
@@ -118,17 +119,12 @@ public partial class App : Application
     {
         try
         {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "tfx");
-            Directory.CreateDirectory(dir);
-            var path = Path.Combine(dir, "crash.log");
-
             var entry =
                 $"==== {DateTime.Now:yyyy-MM-dd HH:mm:ss} | {source} ===={Environment.NewLine}" +
                 (ex?.ToString() ?? "(no exception object)") + Environment.NewLine + Environment.NewLine;
 
-            File.AppendAllText(path, entry);
+            var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            PortableDataPaths.AppendCrashLog(AppContext.BaseDirectory, Path.Combine(roaming, "tfx"), entry);
         }
         catch
         {

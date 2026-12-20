@@ -215,7 +215,8 @@ internal static class PdfPreviewRenderer
     // ─── Persistent disk cache ────────────────────────────────────────────
     //
     // Cache file layout:
-    //   %LocalAppData%\tfx\pdf-cache\<sha256-of-cache-key>.png
+    //   data\pdf-cache\<sha256-of-cache-key>.png beside the executable,
+    //   or %LocalAppData%\tfx\pdf-cache when the preferred path is unwritable.
     //
     // The cache key already encodes path + mtime + length + render size, so a
     // file edit (mtime / length change) naturally produces a new disk entry.
@@ -225,13 +226,20 @@ internal static class PdfPreviewRenderer
     private const int DiskCacheMaxFiles = 200;
     private static readonly object DiskCacheLock = new();
 
+    private static string? _diskCacheDirectory;
+
     private static string DiskCacheDirectory()
     {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "tfx", "pdf-cache");
-        Directory.CreateDirectory(root);
-        return root;
+        lock (DiskCacheLock)
+        {
+            if (_diskCacheDirectory is null || !Directory.Exists(_diskCacheDirectory))
+            {
+                var fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "tfx", "pdf-cache");
+                _diskCacheDirectory = PortableDataPaths.SelectDirectory(AppContext.BaseDirectory, "pdf-cache", fallback);
+            }
+            return _diskCacheDirectory;
+        }
     }
 
     private static string DiskCacheFilePath(string cacheKey)

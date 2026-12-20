@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Tfx.Core\Tfx.Core.csproj" />
+    <Compile Include="..\src\Services\PortableDataPaths.cs" Link="PortableDataPaths.cs" />
     <Compile Include="..\src\Services\TerminalLauncher.cs" Link="TerminalLauncher.cs" />
     <Compile Include="..\src\Services\FileTransferSelection.cs" Link="FileTransferSelection.cs" />
     <Compile Include="..\src\Services\GitStatusReader.cs" Link="GitStatusReader.cs" />
