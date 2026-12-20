@@ -29,6 +29,7 @@ public partial class MainWindow
     private bool _shellRequested;          // the interactive shell is actually wanted
     private Task<bool>? _terminalWebInit;
     private Task<CoreWebView2Environment>? _webView2EnvTask;
+    private readonly CapturedOutputBatch _capturedOutput = new();
 
     // "Sync file list to terminal folder" support: the button sends a built-in
     // cwd-printing command to the shell, and the output is scanned for the
@@ -1248,6 +1249,7 @@ public partial class MainWindow
     /// <summary>Full teardown including WebView lifecycle flags (window close).</summary>
     private void ShutdownTerminal()
     {
+        _capturedOutput.Stop();
         DisposeTerminalIfAny();
         _terminalStarted = false;
         _terminalWebReady = false;
@@ -1459,12 +1461,12 @@ public partial class MainWindow
         PostToTerminal(new { type = "activate", target = "output", focus = _terminalPaneOpen && IsFocusInTerminal() });
 
         // Header line so successive runs are distinguishable in the Output tab.
-        WriteOutputTab($"[90m$ {command.Name}[0m");
+        QueueOutputLine($"[90m$ {command.Name}[0m");
 
         var ok = CommandRunner.RunCaptured(
             snapshot, selection, cwd, () => IsCommandAuthorized(command, snapshot, generation),
-            onLine: l => Dispatcher.BeginInvoke(() => WriteOutputTab(l)),
-            onExit: () => Dispatcher.BeginInvoke(() => WriteOutputTab("")),
+            onLine: QueueOutputLine,
+            onExit: () => QueueOutputLine(""),
             out var error);
 
         if (!ok)
@@ -1499,10 +1501,31 @@ public partial class MainWindow
         timer.Start();
     }
 
-    /// <summary>Writes one line (+ CRLF) to the read-only Output tab of the pane.</summary>
-    private void WriteOutputTab(string line)
+    private void QueueOutputLine(string line)
     {
-        var b64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(line + "\r\n"));
+        if (_capturedOutput.Enqueue(line)) ScheduleOutputDrain();
+    }
+
+    private void ScheduleOutputDrain()
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            _capturedOutput.Stop();
+            return;
+        }
+        // Drain one bounded batch per callback so sustained output leaves time
+        // for input and rendering. All commands share the same ordered queue.
+        var operation = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(DrainOutputTab));
+        if (operation.Status == DispatcherOperationStatus.Aborted)
+            _capturedOutput.Stop();
+    }
+
+    private void DrainOutputTab()
+    {
+        var batch = _capturedOutput.TakeBatch(out var hasMore);
+        if (batch is null) return;
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(batch));
         PostToTerminal(new { type = "output", target = "output", dataB64 = b64 });
+        if (hasMore) ScheduleOutputDrain();
     }
 }
