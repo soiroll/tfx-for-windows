@@ -12,6 +12,7 @@
 - Git directory badge aggregation runs on the background worker before the results are applied to the file list.
 - File rows share the eight possible attribute labels, and the optional Owner column requests only owner information from Windows access control.
 - Captured command output is delivered to the terminal's Output tab in ordered batches, reducing dispatcher and WebView messages during verbose commands.
+- Git approval discovery shares one storage-directory validation across a lexical ancestor search and runs off the UI thread. Each approval record is still checked individually and persistent approval is read again immediately before Git starts.
 
 ### Security
 

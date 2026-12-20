@@ -42,29 +42,15 @@ public partial class MainWindow
     /// </summary>
     private void RefreshGitStatusForPane(Pane pane)
     {
-        var path = PathOf(pane);
         _ = RefreshDisplayBranchAsync(pane);
-        var approval = FindGitApproval(path);
-
-        if (approval is null)
-        {
-            CancelGitFetch(pane);
-            SetGitState(pane, null, null);
-            ClearGitBadges(pane);
-            UpdateGitBranchText();
-            DisposeGitWatcher(pane);
-            return;
-        }
-
-        SetGitState(pane, approval.Root, null);
-        ClearGitBadges(pane);
-        UpdateGitBranchText();
-        EnsureGitRootWatcher(pane, approval.Root);
-        _ = FetchGitStatusAsync(pane, approval);
+        _ = FetchGitStatusAsync(pane);
     }
 
-    private GitTrustSnapshot? FindGitApproval(string? path, bool includeBlocked = false)
+    private GitTrustSnapshot? FindGitApproval(string? path, bool includeBlocked = false,
+        CancellationToken token = default)
     {
+        using var trace = PerformanceTrace.Begin("Git approval lookup");
+        token.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(path) || ArchivePath.Contains(path)
             || GitWorkingTree.NormalizeRoot(path) is not { } normalized)
         {
@@ -75,15 +61,16 @@ public partial class MainWindow
         // The background reader independently verifies the physical repository.
         lock (_gitApprovalLock)
         {
-            for (var root = normalized; root is not null; root = WslGitPath.Parse(root) is { } wsl
-                ? wsl.Parent?.CanonicalPath : Path.GetDirectoryName(root))
+            token.ThrowIfCancellationRequested();
+            return GitApprovalStore.Default.FindNearest(normalized, root =>
             {
-                if (GetGitApproval(root, includeBlocked) is { } approval)
-                {
-                    return approval;
-                }
-            }
-            return null;
+                token.ThrowIfCancellationRequested();
+                if (_gitApprovals.TryGetValue(root, out var session))
+                    return (true, session);
+                if (_blockedPersistentRoots.TryGetValue(root, out var blocked))
+                    return (true, includeBlocked ? blocked : null);
+                return (false, null);
+            });
         }
     }
 
@@ -200,9 +187,8 @@ public partial class MainWindow
         RefreshGitStatusForPane(Pane.Right);
     }
 
-    private async Task FetchGitStatusAsync(Pane pane, GitTrustSnapshot approval)
+    private async Task FetchGitStatusAsync(Pane pane)
     {
-        var root = approval.Root;
         var path = PathOf(pane);
         var configuredExecutable = _config.GitExecutable;
         CancelGitFetch(pane);
@@ -215,14 +201,47 @@ public partial class MainWindow
         if (pane == Pane.Left) _leftGitCts = cts;
         else _rightGitCts = cts;
 
-        (GitWorkingCopyStatus? Status, bool TrustValid) result;
+        // Keep the existing watcher while navigating inside its repository.
+        // An unrelated repository must not keep scheduling badge refreshes.
+        var watcher = pane == Pane.Left ? _leftGitWatcher : _rightGitWatcher;
+        if (watcher is not null && (string.IsNullOrEmpty(path) || ArchivePath.Contains(path)
+            || MakeRelativeForGit(watcher.Path, path) is null))
+        {
+            DisposeGitWatcher(pane);
+        }
+        // Clearing status immediately prevents badges from a previous path.
+        var hadStatus = GetGitStatus(pane) is not null;
+        SetGitState(pane, null, null);
+        if (hadStatus)
+        {
+            ClearGitBadges(pane);
+            UpdateGitBranchText();
+        }
+
+        bool IsCurrent() => !token.IsCancellationRequested && PathOf(pane) == path &&
+            _config.GitExecutable == configuredExecutable;
+
         try
         {
+            var approval = await Task.Run(() => FindGitApproval(path, token: token), token);
+            if (!IsCurrent())
+                return;
+            if (approval is null)
+            {
+                SetGitState(pane, null, null);
+                DisposeGitWatcher(pane);
+                return;
+            }
+
+            var root = approval.Root;
+            SetGitState(pane, root, null);
+            EnsureGitRootWatcher(pane, root);
+
             // Run off the UI thread: ReadAsync spawns `git status` and the
             // process spawn itself (before its first await) would otherwise run
             // synchronously on the caller. This handler is invoked on the UI
             // thread for every navigation, tab switch and external change.
-            result = await Task.Run(async () =>
+            var result = await Task.Run(async () =>
             {
                 var fetched = await GitStatusReader.ReadAsync(path, approval, configuredExecutable, process =>
                 {
@@ -230,7 +249,10 @@ public partial class MainWindow
                     lock (_gitApprovalLock)
                     {
                         token.ThrowIfCancellationRequested();
-                        return GetGitApproval(root) == approval && process.Start();
+                        if (GetGitApproval(root) != approval)
+                            return false;
+                        token.ThrowIfCancellationRequested();
+                        return process.Start();
                     }
                 }, token);
                 token.ThrowIfCancellationRequested();
@@ -243,36 +265,34 @@ public partial class MainWindow
                 }
                 return fetched;
             }, token);
+            if (!IsCurrent())
+                return;
+            if (!result.TrustValid)
+            {
+                RevokeGitApproval(approval, changed: true);
+                return;
+            }
+
+            var currentApproval = await Task.Run(() => FindGitApproval(path, token: token), token);
+            if (!IsCurrent() || !GitPathsEqual(GetGitRoot(pane), root))
+                return;
+            if (currentApproval != approval)
+            {
+                SetGitState(pane, null, null);
+                DisposeGitWatcher(pane);
+                return;
+            }
+
+            SetGitState(pane, root, result.Status);
+            ApplyGitBadges(pane);
+            UpdateGitBranchText();
+            if (result.Status is null && WslGitPath.IsWslPath(root) && pane == ActivePane)
+                SetStatus(Loc.T("Git status unavailable for this WSL folder."));
         }
         catch (OperationCanceledException)
         {
             return;
         }
-
-        if (token.IsCancellationRequested)
-        {
-            return;
-        }
-        if (!result.TrustValid)
-        {
-            RevokeGitApproval(approval, changed: true);
-            return;
-        }
-        if (FindGitApproval(PathOf(pane)) != approval)
-        {
-            return;
-        }
-        // If user navigated away while we were fetching, drop the result.
-        if (!GitPathsEqual(GetGitRoot(pane), root))
-        {
-            return;
-        }
-
-        SetGitState(pane, root, result.Status);
-        ApplyGitBadges(pane);
-        UpdateGitBranchText();
-        if (result.Status is null && WslGitPath.IsWslPath(root) && pane == ActivePane)
-            SetStatus(Loc.T("Git status unavailable for this WSL folder."));
     }
 
     private void CancelGitFetch(Pane pane)
@@ -438,12 +458,6 @@ public partial class MainWindow
     private DispatcherTimer? _rightGitDebounceTimer;
     private long _leftGitDebounceFirstKick;
     private long _rightGitDebounceFirstKick;
-    // Set when watcher events arrive while the window is inactive: the refresh
-    // is deferred to the next Activated so background builds and commits don't
-    // keep running `git status` for a window nobody is looking at.
-    private bool _leftGitRefreshPending;
-    private bool _rightGitRefreshPending;
-
     private void InitializeGitWatch()
     {
         _leftGitDebounceTimer = new DispatcherTimer { Interval = GitWatchDebounce };
@@ -464,20 +478,8 @@ public partial class MainWindow
 
         Activated += (_, _) =>
         {
-            if (_leftGitRefreshPending || GetGitRoot(Pane.Left) is not null || FindGitApproval(PathOf(Pane.Left)) is not null)
-            {
-                _leftGitRefreshPending = false;
-                RefreshGitStatusForPane(Pane.Left);
-            }
-            else
-                _ = RefreshDisplayBranchAsync(Pane.Left);
-            if (_rightGitRefreshPending || GetGitRoot(Pane.Right) is not null || FindGitApproval(PathOf(Pane.Right)) is not null)
-            {
-                _rightGitRefreshPending = false;
-                RefreshGitStatusForPane(Pane.Right);
-            }
-            else
-                _ = RefreshDisplayBranchAsync(Pane.Right);
+            RefreshGitStatusForPane(Pane.Left);
+            RefreshGitStatusForPane(Pane.Right);
         };
     }
 
@@ -554,14 +556,14 @@ public partial class MainWindow
             return;
         }
 
-        FileSystemEventHandler change = (_, e) => OnGitWatchEvent(pane, root, e.FullPath, e.ChangeType);
+        FileSystemEventHandler change = (_, e) => OnGitWatchEvent(pane, root, generation, e.FullPath, e.ChangeType);
         watcher.Changed += change;
         watcher.Created += change;
         watcher.Deleted += change;
         watcher.Renamed += (_, e) =>
         {
-            OnGitWatchEvent(pane, root, e.OldFullPath, WatcherChangeTypes.Renamed);
-            OnGitWatchEvent(pane, root, e.FullPath, WatcherChangeTypes.Renamed);
+            OnGitWatchEvent(pane, root, generation, e.OldFullPath, WatcherChangeTypes.Renamed);
+            OnGitWatchEvent(pane, root, generation, e.FullPath, WatcherChangeTypes.Renamed);
         };
         // Buffer overflow means "an unknown number of things changed" — treat
         // it as a change rather than tearing the watcher down.
@@ -587,7 +589,7 @@ public partial class MainWindow
     }
 
     /// <summary>Runs on the FSW callback thread — keep it allocation-light.</summary>
-    private void OnGitWatchEvent(Pane pane, string root, string fullPath, WatcherChangeTypes changeType)
+    private void OnGitWatchEvent(Pane pane, string root, int generation, string fullPath, WatcherChangeTypes changeType)
     {
         if (IsGitTrustRelevantChange(root, fullPath, changeType))
         {
@@ -604,7 +606,11 @@ public partial class MainWindow
         {
             return;
         }
-        Dispatcher.BeginInvoke(() => KickGitDebounce(pane));
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (generation == (pane == Pane.Left ? _leftGitWatcherGeneration : _rightGitWatcherGeneration))
+                KickGitDebounce(pane);
+        });
     }
 
     private static bool IsGitTrustRelevantChange(string root, string fullPath, WatcherChangeTypes changeType)
@@ -672,8 +678,7 @@ public partial class MainWindow
     {
         if (!_windowActive)
         {
-            if (pane == Pane.Left) _leftGitRefreshPending = true;
-            else _rightGitRefreshPending = true;
+            // Activation refreshes both panes, including changes while inactive.
             return;
         }
 
@@ -736,12 +741,10 @@ public partial class MainWindow
         if (pane == Pane.Left)
         {
             _leftGitDebounceFirstKick = 0;
-            _leftGitRefreshPending = false;
         }
         else
         {
             _rightGitDebounceFirstKick = 0;
-            _rightGitRefreshPending = false;
         }
     }
 

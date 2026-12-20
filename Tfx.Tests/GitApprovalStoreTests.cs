@@ -69,6 +69,73 @@ public class GitApprovalStoreTests
         Assert.Equal("invalid", File.ReadAllText(record));
     }
 
+    [Fact]
+    public void NearestSearchReadsFreshRecordsAndPreservesPerRootPrecedence()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var fixture = new PrivateStorage();
+        var store = new GitApprovalStore(fixture.Root.FullName);
+        var other = new GitApprovalStore(fixture.Root.FullName);
+        var parent = new GitTrustSnapshot(@"C:\repo", new string('A', 64));
+        var child = new GitTrustSnapshot(@"C:\repo\child", new string('B', 64));
+        var changed = child with { Fingerprint = new string('C', 64) };
+        var path = child.Root + @"\one\two\three\four";
+
+        GitTrustSnapshot? Find() => store.FindNearest(path, _ => (false, null));
+        Assert.Null(Find());
+        Assert.True(other.TryRemember(parent));
+        Assert.Equal(parent, Find());
+        Assert.True(other.TryRemember(child));
+        Assert.Equal(child, store.FindNearest(path, root => root == parent.Root
+            ? (true, parent) : (false, null)));
+        Assert.Equal(parent, store.FindNearest(path, root => (root == child.Root, null)));
+        Assert.True(other.TryRemember(changed));
+        Assert.Equal(changed, Find());
+        Assert.True(other.TryForget(child.Root));
+        Assert.Equal(parent, Find());
+        Assert.True(other.TryForget(parent.Root));
+        Assert.Null(Find());
+    }
+
+    [Fact]
+    public void MalformedChildDoesNotPreventReadingParentApproval()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var fixture = new PrivateStorage();
+        var parent = new GitTrustSnapshot(@"C:\repo", new string('A', 64));
+        var child = new GitTrustSnapshot(@"C:\repo\child", new string('B', 64));
+        var store = new GitApprovalStore(fixture.Root.FullName);
+        Assert.True(store.TryRemember(child));
+        var record = Assert.Single(Directory.GetFiles(Path.Combine(fixture.Root.FullName, "Tfx", "GitTrust"), "*.trust"));
+        File.WriteAllText(record, "invalid");
+        Assert.True(store.TryRemember(parent));
+
+        Assert.Equal(parent, store.FindNearest(child.Root + @"\deep", _ => (false, null)));
+        Assert.Equal("invalid", File.ReadAllText(record));
+    }
+
+    [Fact]
+    public void NearestSearchPreservesWslCase()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var fixture = new PrivateStorage();
+        var root = WslGitPath.Parse(@"\\wsl.localhost\Ubuntu\home\Repo")!.CanonicalPath;
+        var path = WslGitPath.Parse(@"\\wsl$\UBUNTU\home\Repo\src\deep")!.CanonicalPath;
+        var differentCase = WslGitPath.Parse(@"\\wsl$\Ubuntu\home\repo\src\deep")!.CanonicalPath;
+        var approval = new GitTrustSnapshot(root, new string('A', 64));
+        var store = new GitApprovalStore(fixture.Root.FullName);
+
+        Assert.True(store.TryRemember(approval));
+        Assert.Equal(approval, store.FindNearest(path, _ => (false, null)));
+        Assert.Null(store.FindNearest(differentCase, _ => (false, null)));
+    }
+
     [SupportedOSPlatform("windows")]
     private sealed class PrivateStorage : IDisposable
     {

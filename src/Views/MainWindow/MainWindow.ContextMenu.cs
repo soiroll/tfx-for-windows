@@ -280,7 +280,6 @@ public partial class MainWindow
         if (!inArchive)
         {
             var pane = PaneOf(grid);
-            var approval = FindGitApproval(PathOf(pane), includeBlocked: true);
             var gitMenu = new MenuItem { Header = Loc.T("Git status") };
             var gitTrust = new MenuItem { Header = Loc.T("Allow Git status for this session...") };
             gitTrust.Click += async (_, _) => await ApproveGitStatusAsync(pane, remember: false);
@@ -288,12 +287,35 @@ public partial class MainWindow
             var rememberGit = new MenuItem { Header = Loc.T("Remember Git status approval...") };
             rememberGit.Click += async (_, _) => await ApproveGitStatusAsync(pane, remember: true);
             gitMenu.Items.Add(rememberGit);
-            if (approval is not null)
+            MenuItem? revokeGit = null;
+            int generation = 0;
+            void ClearRevoke()
             {
-                var revokeGit = new MenuItem { Header = Loc.T("Revoke Git status approval") };
-                revokeGit.Click += (_, _) => RevokeGitApproval(approval);
-                gitMenu.Items.Add(revokeGit);
+                if (revokeGit is not null)
+                    gitMenu.Items.Remove(revokeGit);
+                revokeGit = null;
             }
+            gitMenu.SubmenuOpened += async (_, _) =>
+            {
+                int currentGeneration = ++generation;
+                ClearRevoke();
+                var path = PathOf(pane);
+                var approval = await Task.Run(() => FindGitApproval(path, includeBlocked: true));
+                if (approval is null || currentGeneration != generation || !gitMenu.IsSubmenuOpen ||
+                    !menu.IsOpen || PathOf(pane) != path)
+                    return;
+                revokeGit = new MenuItem { Header = Loc.T("Revoke Git status approval") };
+                revokeGit.Click += (_, _) =>
+                {
+                    if (PathOf(pane) == path)
+                        RevokeGitApproval(approval);
+                };
+                gitMenu.Items.Add(revokeGit);
+            };
+            gitMenu.SubmenuClosed += (_, _) =>
+            {
+                generation++;
+            };
             menu.Items.Add(gitMenu);
         }
 

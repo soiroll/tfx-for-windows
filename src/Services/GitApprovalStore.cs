@@ -30,6 +30,24 @@ internal sealed class GitApprovalStore
         _store.TryRead(root, out var fingerprint) && fingerprint is not null
             ? new GitTrustSnapshot(root, fingerprint) : null;
 
+    internal GitTrustSnapshot? FindNearest(string normalized,
+        Func<string, (bool Handled, GitTrustSnapshot? Approval)> resolveInMemory)
+    {
+        return _store.WithReader<GitTrustSnapshot>(read =>
+        {
+            for (var root = normalized; root is not null; root = WslGitPath.Parse(root) is { } wsl
+                ? wsl.Parent?.CanonicalPath : Path.GetDirectoryName(root))
+            {
+                var (handled, approval) = resolveInMemory(root);
+                if (approval is not null)
+                    return approval;
+                if (!handled && read(root) is { } fingerprint)
+                    return new GitTrustSnapshot(root, fingerprint);
+            }
+            return null;
+        });
+    }
+
     public bool TryRemember(GitTrustSnapshot approval) => _store.TryRemember(approval.Root, approval.Fingerprint);
 
     public bool TryForget(string root) => _store.TryForget(root);
@@ -71,6 +89,38 @@ internal sealed class ApprovalFingerprintStore
             {
                 return false;
             }
+        }
+    }
+
+    // Share the validated storage directory only within this synchronous search.
+    // Every candidate record still receives its own file and access checks.
+    internal T? WithReader<T>(Func<Func<string, string?>, T?> search) where T : class
+    {
+        lock (_gate)
+        {
+            SecurityIdentifier? user = null;
+            string? directory = null;
+            bool initialized = false;
+            return search(root =>
+            {
+                try
+                {
+                    if (!initialized)
+                    {
+                        initialized = true;
+                        user = CurrentUser();
+                        directory = GetDirectory(user, create: false);
+                    }
+                    if (directory is null || user is null)
+                        return null;
+                    var path = ApprovalPath(directory, root);
+                    return IsMissing(path) ? null : ReadFingerprint(path, user);
+                }
+                catch (Exception ex) when (IsStorageError(ex))
+                {
+                    return null;
+                }
+            });
         }
     }
 
