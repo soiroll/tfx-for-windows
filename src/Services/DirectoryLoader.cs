@@ -70,6 +70,7 @@ internal static class DirectoryLoader
             // Unreadable / vanished folder: show what we have (usually just "..").
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var comparer = StringComparer.CurrentCultureIgnoreCase;
         directories.Sort((a, b) => comparer.Compare(a.Name, b.Name));
         files.Sort((a, b) => comparer.Compare(a.Name, b.Name));

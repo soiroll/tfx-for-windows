@@ -227,6 +227,7 @@ public partial class MainWindow
     private void InvalidateListing(Pane pane)
     {
         _listingGenerations[pane] = ListingGeneration(pane) + 1;
+        CancelDirectoryRefresh(pane);
         var previous = ReloadToken(pane);
         SetReloadToken(pane, null);
         previous?.Cancel();

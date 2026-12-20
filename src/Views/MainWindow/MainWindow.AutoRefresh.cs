@@ -20,6 +20,7 @@ public partial class MainWindow
     private bool _windowActive = true;
     private readonly RefreshRequests _leftRefresh = new();
     private readonly RefreshRequests _rightRefresh = new();
+    private readonly Dictionary<Pane, CancellationTokenSource> _directoryRefreshReads = new();
     private bool _autoRefreshDisposed;
 
     private RefreshRequests RefreshFor(Pane pane) => pane == Pane.Left ? _leftRefresh : _rightRefresh;
@@ -92,6 +93,8 @@ public partial class MainWindow
     private void DisposeAutoRefresh()
     {
         _autoRefreshDisposed = true;
+        foreach (var read in _directoryRefreshReads.Values)
+            read.Cancel();
         _periodicTimer?.Stop();
         _leftDebounceTimer?.Stop();
         _rightDebounceTimer?.Stop();
@@ -331,18 +334,27 @@ public partial class MainWindow
             return;
         }
 
+        using var read = new CancellationTokenSource();
+        _directoryRefreshReads[pane] = read;
         try
         {
-            await ReloadDiffCoreAsync(grid, pane);
+            await ReloadDiffCoreAsync(grid, pane, read.Token);
         }
         finally
         {
+            _directoryRefreshReads.Remove(pane);
             requests.Complete();
             ResumeDeferredRefresh(pane);
         }
     }
 
-    private async Task ReloadDiffCoreAsync(DataGrid grid, Pane pane)
+    private void CancelDirectoryRefresh(Pane pane)
+    {
+        if (_directoryRefreshReads.TryGetValue(pane, out var read))
+            read.Cancel();
+    }
+
+    private async Task ReloadDiffCoreAsync(DataGrid grid, Pane pane, CancellationToken token)
     {
         var path = GetCurrentPath(grid);
         if (string.IsNullOrEmpty(path) || ArchivePath.Contains(path))
@@ -367,12 +379,14 @@ public partial class MainWindow
             // enumeration — both can stall on a slow / offline network share.
             result = await Task.Run<(List<FileItem> Items, int HiddenCount)?>(() =>
             {
+                token.ThrowIfCancellationRequested();
                 if (!Directory.Exists(path))
                 {
                     return null;
                 }
-                return DirectoryLoader.Load(path, options, CancellationToken.None);
-            });
+                token.ThrowIfCancellationRequested();
+                return DirectoryLoader.Load(path, options, token);
+            }, token);
         }
         catch
         {
@@ -384,7 +398,7 @@ public partial class MainWindow
             return;
         }
 
-        if (_autoRefreshDisposed || generation != ListingGeneration(pane) ||
+        if (token.IsCancellationRequested || _autoRefreshDisposed || generation != ListingGeneration(pane) ||
             IsPaneInSearchMode(pane) || IsListingLoading(pane) ||
             !string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
         {

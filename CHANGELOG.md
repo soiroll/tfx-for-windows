@@ -14,6 +14,7 @@
 - Captured command output is delivered to the terminal's Output tab in ordered batches, reducing dispatcher and WebView messages during verbose commands.
 - Git approval discovery shares one storage-directory validation across a lexical ancestor search and runs off the UI thread. Each approval record is still checked individually and persistent approval is read again immediately before Git starts.
 - Recursive search with an active column sort now sorts new batches and merges them with published results on a worker. Column changes reorder the current result set in the background while preserving incremental display, selection and scroll position.
+- A new listing cancels superseded background directory refreshes, avoiding unnecessary enumeration and row construction after navigation or search.
 
 ### Security
 
