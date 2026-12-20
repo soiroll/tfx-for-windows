@@ -59,7 +59,7 @@ public partial class MainWindow
         {
             return;
         }
-        if (PinnedList.SelectedItem is string path && Directory.Exists(path))
+        if (PinnedList.SelectedItem is string path)
         {
             Navigate(_activeGrid, path, true);
         }
@@ -121,11 +121,11 @@ public partial class MainWindow
         // SelectionChanged doesn't fire when the clicked pin is already the
         // selected (highlighted) one, so navigation from that event alone made
         // some clicks do nothing. Navigate from the completed click itself;
-        // when SelectionChanged already handled it, the pane is at that path
-        // by now and this is a no-op.
+        // when SelectionChanged already requested it, navigation coalesces
+        // the identical pending request.
         if (FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject) is { Content: string path }
             && !FsHelpers.SamePath(GetCurrentPath(_activeGrid), path)
-            && Directory.Exists(path))
+           )
         {
             Navigate(_activeGrid, path, true);
         }

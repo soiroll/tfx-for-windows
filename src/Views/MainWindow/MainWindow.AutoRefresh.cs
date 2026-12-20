@@ -18,8 +18,11 @@ public partial class MainWindow
     private long _rightDebounceFirstKick;
 
     private bool _windowActive = true;
-    private bool _leftRefreshInFlight;
-    private bool _rightRefreshInFlight;
+    private readonly RefreshRequests _leftRefresh = new();
+    private readonly RefreshRequests _rightRefresh = new();
+    private bool _autoRefreshDisposed;
+
+    private RefreshRequests RefreshFor(Pane pane) => pane == Pane.Left ? _leftRefresh : _rightRefresh;
 
     private FileSystemWatcher? _leftWatcher;
     private FileSystemWatcher? _rightWatcher;
@@ -88,6 +91,7 @@ public partial class MainWindow
 
     private void DisposeAutoRefresh()
     {
+        _autoRefreshDisposed = true;
         _periodicTimer?.Stop();
         _leftDebounceTimer?.Stop();
         _rightDebounceTimer?.Stop();
@@ -107,6 +111,7 @@ public partial class MainWindow
 
     private async void UpdateWatcherForPane(Pane pane)
     {
+        if (_autoRefreshDisposed) return;
         var generation = pane == Pane.Left ? ++_leftWatcherGeneration : ++_rightWatcherGeneration;
         var existing = pane == Pane.Left ? _leftWatcher : _rightWatcher;
         existing?.Dispose();
@@ -170,16 +175,35 @@ public partial class MainWindow
         // generation check catches the A→B→A case where the path compares
         // equal but a newer call owns the pane now.
         var currentGeneration = pane == Pane.Left ? _leftWatcherGeneration : _rightWatcherGeneration;
-        if (generation != currentGeneration
+        if (_autoRefreshDisposed || generation != currentGeneration
             || !string.Equals(PathOf(pane), path, StringComparison.OrdinalIgnoreCase))
         {
             watcher.Dispose();
             return;
         }
 
-        FileSystemEventHandler change = (_, _) => Dispatcher.BeginInvoke(() => KickDebounce(pane));
-        RenamedEventHandler rename = (_, _) => Dispatcher.BeginInvoke(() => KickDebounce(pane));
-        ErrorEventHandler error = (_, _) => Dispatcher.BeginInvoke(() => UpdateWatcherForPane(pane));
+        // A burst of watcher events needs at most one pending dispatcher callback.
+        var callbackQueued = 0;
+        bool IsCurrentWatcher() => !_autoRefreshDisposed &&
+            generation == (pane == Pane.Left ? _leftWatcherGeneration : _rightWatcherGeneration);
+        void QueueChange()
+        {
+            if (Interlocked.Exchange(ref callbackQueued, 1) != 0) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                Interlocked.Exchange(ref callbackQueued, 0);
+                if (IsCurrentWatcher()) KickDebounce(pane);
+            }, DispatcherPriority.Background);
+        }
+        FileSystemEventHandler change = (_, _) => QueueChange();
+        RenamedEventHandler rename = (_, _) => QueueChange();
+        ErrorEventHandler error = (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsCurrentWatcher()) return;
+            UpdateWatcherForPane(pane);
+            RequestDeferredRefresh(pane);
+            ResumeDeferredRefresh(pane);
+        });
 
         watcher.Changed += change;
         watcher.Created += change;
@@ -198,6 +222,9 @@ public partial class MainWindow
         }
 
         SetWatcher(pane, watcher);
+        // Reconcile changes that occurred before the watcher was subscribed.
+        RequestDeferredRefresh(pane);
+        ResumeDeferredRefresh(pane);
     }
 
     private static bool IsLikelyNetworkPath(string path)
@@ -235,7 +262,7 @@ public partial class MainWindow
     private void KickDebounce(Pane pane)
     {
         var timer = pane == Pane.Left ? _leftDebounceTimer : _rightDebounceTimer;
-        if (timer is null)
+        if (_autoRefreshDisposed || timer is null)
         {
             return;
         }
@@ -275,35 +302,33 @@ public partial class MainWindow
         }
     }
 
+    private void RequestDeferredRefresh(Pane pane)
+    {
+        if (!_autoRefreshDisposed && !IsPaneInSearchMode(pane))
+            RefreshFor(pane).Request();
+    }
+
+    private void ResumeDeferredRefresh(Pane pane)
+    {
+        if (_autoRefreshDisposed || IsPaneInSearchMode(pane) || IsListingLoading(pane)) return;
+        var requests = RefreshFor(pane);
+        if (!requests.Pending || requests.Running) return;
+        // A busy pane retries at the debounce interval rather than spinning.
+        var timer = pane == Pane.Left ? _leftDebounceTimer : _rightDebounceTimer;
+        if (timer is not null && !timer.IsEnabled) timer.Start();
+    }
+
     private async Task ReloadDiffAsync(DataGrid grid)
     {
-        if (IsBusyForRefresh(grid))
-        {
-            return;
-        }
-
+        if (_autoRefreshDisposed) return;
         var pane = PaneOf(grid);
-        // The pane holds subfolder-search results, not the folder listing:
-        // a diff against the real folder would wipe them (their names are
-        // relative paths that match nothing there).
-        if (_subfolderSearchShown && pane == _subfolderSearchPane)
+        if (IsPaneInSearchMode(pane)) return;
+        var requests = RefreshFor(pane);
+        requests.Request();
+        if (!requests.TryBegin(IsListingLoading(pane) || IsBusyForRefresh(grid)))
         {
+            ResumeDeferredRefresh(pane);
             return;
-        }
-
-        var inFlight = pane == Pane.Left ? _leftRefreshInFlight : _rightRefreshInFlight;
-        if (inFlight)
-        {
-            return;
-        }
-
-        if (pane == Pane.Left)
-        {
-            _leftRefreshInFlight = true;
-        }
-        else
-        {
-            _rightRefreshInFlight = true;
         }
 
         try
@@ -312,14 +337,8 @@ public partial class MainWindow
         }
         finally
         {
-            if (pane == Pane.Left)
-            {
-                _leftRefreshInFlight = false;
-            }
-            else
-            {
-                _rightRefreshInFlight = false;
-            }
+            requests.Complete();
+            ResumeDeferredRefresh(pane);
         }
     }
 
@@ -331,6 +350,7 @@ public partial class MainWindow
             return;
         }
 
+        var generation = ListingGeneration(pane);
         var target = ItemsOf(pane);
         // Shell icons are never rendered (both views bind the IconGlyph font
         // glyph), so skip SHGetFileInfo per row entirely.
@@ -364,23 +384,29 @@ public partial class MainWindow
             return;
         }
 
-        if (!string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
+        if (_autoRefreshDisposed || generation != ListingGeneration(pane) ||
+            IsPaneInSearchMode(pane) || IsListingLoading(pane) ||
+            !string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
         if (IsBusyForRefresh(grid))
         {
+            RequestDeferredRefresh(pane);
             return;
         }
 
         var (newItems, hiddenCount) = result.Value;
-        if (options.ShowHidden != ShowHidden)
+        if (options.ShowHidden != ShowHidden || options.IncludeOwner != IsFileColumnVisible("Owner"))
         {
             return;
         }
         _hiddenCounts[pane] = (path, hiddenCount);
-        DiffApply(target, newItems);
+        using (PerformanceTrace.Begin("Directory refresh UI apply"))
+        {
+            DiffApply(target, newItems);
+        }
         // The FOLDERS tree has no watcher of its own: mirror the subfolder set
         // this refresh just observed onto the realized tree node.
         SyncTreeNodeToListing(path, newItems);

@@ -10,46 +10,87 @@ namespace Tfx;
 
 public partial class MainWindow
 {
+    // Dispatcher-owned generations distinguish even A → B → A requests.
+    private readonly Dictionary<Pane, long> _navigationGenerations = new();
+    private readonly Dictionary<Pane, long> _listingGenerations = new();
+    private readonly Dictionary<Pane, (string Path, bool PushHistory, string? SelectName)> _pendingNavigation = new();
+
+    private long InvalidateNavigation(Pane pane)
+    {
+        var generation = _navigationGenerations.GetValueOrDefault(pane) + 1;
+        _navigationGenerations[pane] = generation;
+        _pendingNavigation.Remove(pane);
+        return generation;
+    }
+
+    private bool IsCurrentNavigation(Pane pane, long generation) =>
+        _navigationGenerations.GetValueOrDefault(pane) == generation;
+
     private void Navigate(DataGrid grid, string path, bool pushHistory, string? selectName = "..")
     {
-        if (!IsNavigablePath(path))
+        var pane = PaneOf(grid);
+        // Sidebar selection and mouse-up can both request the same folder.
+        if (_pendingNavigation.TryGetValue(pane, out var pending)
+            && string.Equals(pending.Path, path, StringComparison.Ordinal)
+            && pending.PushHistory == pushHistory && pending.SelectName == selectName)
         {
-            SetStatus(Loc.F("Folder not found: {0}", path));
             return;
         }
+        _ = NavigateAsync(grid, path, pushHistory, selectName);
+    }
 
+    private async Task<bool> NavigateAsync(DataGrid grid, string path, bool pushHistory,
+        string? selectName = "..", Action<PaneTab, string>? updateHistory = null, bool reloadSamePath = true)
+    {
+        var pane = PaneOf(grid);
+        var generation = InvalidateNavigation(pane);
+        if (updateHistory is null)
+        {
+            _pendingNavigation[pane] = (path, pushHistory, selectName);
+        }
+        var tab = ActiveTab(pane);
+        var current = GetCurrentPath(grid);
+        var valid = await Task.Run(() => IsNavigablePath(path));
+        if (!IsCurrentNavigation(pane, generation) || !ReferenceEquals(tab, ActiveTab(pane)))
+        {
+            return false;
+        }
+        _pendingNavigation.Remove(pane);
+        if (!valid)
+        {
+            SetStatus(Loc.F("Folder not found: {0}", path));
+            return false;
+        }
+
+        if (!reloadSamePath && string.Equals(current, path, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // The old path was committed earlier. Revalidating it could stall a
+        // move away from an offline share; validate when the user goes back.
+        if (pushHistory && !string.Equals(current, path, StringComparison.OrdinalIgnoreCase))
+        {
+            tab.Back.Add(current);
+            tab.Forward.Clear();
+        }
+        updateHistory?.Invoke(tab, current);
+        CommitNavigation(grid, path, selectName);
+        return true;
+    }
+
+    // Startup already validates its paths before seeding tabs.
+    private void CommitNavigation(DataGrid grid, string path, string? selectName = "..")
+    {
         // A folder change starts type-ahead from scratch, and the quick preview
         // (tied to an item of the old folder) goes away.
         ResetTypeAhead();
         CloseQuickPreview();
 
-        // Navigating leaves search mode (cancels an in-flight walk, drops a
-        // completed result set) and clears the search box so the new folder
-        // shows real contents.
-        if (_subfolderSearchShown)
-        {
-            CancelSubfolderSearch();
-            SearchBox.Text = "";
-        }
-
         var pane0 = PaneOf(grid);
-        var tab = ActiveTab(pane0);
-        var current = GetCurrentPath(grid);
-        if (pushHistory && IsNavigablePath(current) && !string.Equals(current, path, StringComparison.OrdinalIgnoreCase))
-        {
-            tab.Back.Add(current);
-            tab.Forward.Clear();
-        }
-
-        tab.Path = path;
-        if (grid == LeftGrid)
-        {
-            _leftPath = path;
-        }
-        else
-        {
-            _rightPath = path;
-        }
+        InvalidateNavigation(pane0);
+        ActiveTab(pane0).Path = path;
+        SetPathOf(pane0, path);
         RebuildTabStrip(pane0);
 
         Reload(grid, selectName);
@@ -67,6 +108,8 @@ public partial class MainWindow
     {
         var pane = PaneOf(grid);
         var path = GetCurrentPath(grid);
+        InvalidateListing(pane);
+        var generation = ListingGeneration(pane);
         // A full reload replaces search results with the real listing, so the
         // pane leaves search mode (status summary, search box) at the same time.
         if (_subfolderSearchShown && pane == _subfolderSearchPane)
@@ -89,13 +132,15 @@ public partial class MainWindow
         // Capture the token here: the lambda below reads it on the thread pool,
         // by which time a rapid re-navigation may have disposed the source
         // (cts.Token would then throw ObjectDisposedException).
-        var cts = ReplaceReloadToken(pane);
+        var cts = new CancellationTokenSource();
+        SetReloadToken(pane, cts);
         var token = cts.Token;
 
         try
         {
             var (items, hiddenCount) = await Task.Run(() => DirectoryLoader.Load(path, options, token), token);
-            if (token.IsCancellationRequested || !string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
+            if (token.IsCancellationRequested || ListingGeneration(pane) != generation
+                || !string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -146,27 +191,48 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            SetStatus(ex.Message);
+            if (ListingGeneration(pane) == generation)
+            {
+                SetStatus(ex.Message);
+            }
+        }
+        finally
+        {
+            if (ListingGeneration(pane) == generation)
+            {
+                SetReloadToken(pane, null);
+                cts.Dispose();
+                ResumeDeferredRefresh(pane);
+            }
         }
     }
 
-    private CancellationTokenSource ReplaceReloadToken(Pane pane)
+    private long ListingGeneration(Pane pane) => _listingGenerations.GetValueOrDefault(pane);
+
+    private CancellationTokenSource? ReloadToken(Pane pane) =>
+        pane == Pane.Left ? _leftReloadCts : _rightReloadCts;
+
+    private bool IsListingLoading(Pane pane) => ReloadToken(pane) is not null;
+
+    private void InvalidateListing(Pane pane)
     {
-        var next = new CancellationTokenSource();
-        var previous = pane == Pane.Left ? _leftReloadCts : _rightReloadCts;
+        _listingGenerations[pane] = ListingGeneration(pane) + 1;
+        var previous = ReloadToken(pane);
+        SetReloadToken(pane, null);
         previous?.Cancel();
         previous?.Dispose();
+    }
 
+    private void SetReloadToken(Pane pane, CancellationTokenSource? token)
+    {
         if (pane == Pane.Left)
         {
-            _leftReloadCts = next;
+            _leftReloadCts = token;
         }
         else
         {
-            _rightReloadCts = next;
+            _rightReloadCts = token;
         }
-
-        return next;
     }
 
     private bool IsFileColumnVisible(string id) =>
@@ -719,11 +785,12 @@ public partial class MainWindow
             return;
         }
 
-        var current = GetCurrentPath(_activeGrid);
         var path = tab.Back[^1];
-        tab.Back.RemoveAt(tab.Back.Count - 1);
-        tab.Forward.Add(current);
-        Navigate(_activeGrid, path, false);
+        _ = NavigateAsync(_activeGrid, path, false, updateHistory: (active, current) =>
+        {
+            active.Back.RemoveAt(active.Back.Count - 1);
+            active.Forward.Add(current);
+        });
     }
 
     private void NavigateForward()
@@ -734,11 +801,12 @@ public partial class MainWindow
             return;
         }
 
-        var current = GetCurrentPath(_activeGrid);
         var path = tab.Forward[^1];
-        tab.Forward.RemoveAt(tab.Forward.Count - 1);
-        tab.Back.Add(current);
-        Navigate(_activeGrid, path, false);
+        _ = NavigateAsync(_activeGrid, path, false, updateHistory: (active, current) =>
+        {
+            active.Forward.RemoveAt(active.Forward.Count - 1);
+            active.Back.Add(current);
+        });
     }
 
     private void Back_Click(object sender, RoutedEventArgs e) => NavigateBack();

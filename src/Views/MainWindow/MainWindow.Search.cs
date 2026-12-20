@@ -150,6 +150,8 @@ public partial class MainWindow
             return;
         }
 
+        InvalidateNavigation(pane);
+        InvalidateListing(pane);
         var cts = new CancellationTokenSource();
         var progress = new SubfolderSearchProgress();
         _subfolderSearchCts = cts;
@@ -213,7 +215,7 @@ public partial class MainWindow
     {
         var token = cts.Token;
         var matches = 0;
-        var batch = new List<FileItem>();
+        var batch = new List<FileItem>(SubfolderSearchBatch);
 
         try
         {
@@ -225,7 +227,7 @@ public partial class MainWindow
                 if (batch.Count >= SubfolderSearchBatch)
                 {
                     await FlushBatchAsync(target, batch, matches, token);
-                    batch = new List<FileItem>();
+                    batch.Clear();
                 }
             }
 
@@ -242,7 +244,7 @@ public partial class MainWindow
                 UpdateStatus();
             });
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // Cancellation: leave whatever results we already streamed.
         }
@@ -250,6 +252,7 @@ public partial class MainWindow
         {
             await Dispatcher.InvokeAsync(() =>
             {
+                if (!ReferenceEquals(_subfolderSearchCts, cts)) return;
                 FinishSubfolderSearch(cts);
                 SetStatus(ex.Message);
             });
@@ -281,11 +284,11 @@ public partial class MainWindow
         int totalMatches,
         CancellationToken token)
     {
-        var snapshot = batch.ToArray();
         await Dispatcher.InvokeAsync(() =>
         {
             if (token.IsCancellationRequested) return;
-            foreach (var item in snapshot)
+            // The caller awaits this dispatch before clearing and reusing the batch.
+            foreach (var item in batch)
             {
                 target.Add(item);
             }
@@ -312,22 +315,37 @@ public partial class MainWindow
                 FullMode = System.Threading.Channels.BoundedChannelFullMode.Wait,
             });
 
-        _ = Task.Run(() =>
+        using var producerCancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var producerToken = producerCancellation.Token;
+        var producer = Task.Run(() =>
         {
             try
             {
-                Walk(root, query, showHidden, progress, channel.Writer, token);
+                Walk(root, query, showHidden, progress, channel.Writer, producerToken);
+                channel.Writer.TryComplete();
             }
-            catch (OperationCanceledException) { }
-            finally
+            catch (OperationCanceledException) when (producerToken.IsCancellationRequested)
             {
                 channel.Writer.TryComplete();
             }
-        }, token);
+            catch (Exception ex)
+            {
+                channel.Writer.TryComplete(ex);
+            }
+        });
 
-        await foreach (var item in channel.Reader.ReadAllAsync(token))
+        try
         {
-            yield return item;
+            await foreach (var item in channel.Reader.ReadAllAsync(token))
+            {
+                yield return item;
+            }
+        }
+        finally
+        {
+            // A consumer that exits early must release a writer waiting on a full channel.
+            producerCancellation.Cancel();
+            await producer;
         }
     }
 
@@ -382,6 +400,7 @@ public partial class MainWindow
         }
 
         var compareInfo = System.Globalization.CultureInfo.CurrentCulture.CompareInfo;
+        var fileTypes = new Dictionary<string, (string Kind, string Glyph)>(StringComparer.Ordinal);
         const System.Globalization.CompareOptions matchOpts =
             System.Globalization.CompareOptions.IgnoreCase
             | System.Globalization.CompareOptions.IgnoreWidth
@@ -422,7 +441,7 @@ public partial class MainWindow
                 // Blocking write (the walker runs on its own Task.Run thread):
                 // when the channel is full this waits for the UI to drain it
                 // instead of dropping the match like TryWrite would.
-                var write = writer.WriteAsync(BuildSearchResult(info, root), token);
+                var write = writer.WriteAsync(BuildSearchResult(info, root, fileTypes), token);
                 if (!write.IsCompletedSuccessfully)
                 {
                     write.AsTask().GetAwaiter().GetResult();
@@ -435,35 +454,21 @@ public partial class MainWindow
         }
     }
 
-    private static FileItem BuildSearchResult(FileSystemInfo info, string root)
+    private static FileItem BuildSearchResult(FileSystemInfo info, string root,
+        Dictionary<string, (string Kind, string Glyph)>? fileTypes = null)
     {
         // The enumerated info already carries size/attributes/timestamps, so the
         // row is built without a second stat per match. Shell icons are never
         // shown (the list binds IconGlyph), so skip loading them.
         var rel = MakeRelative(root, info.FullName);
-        var item = info is DirectoryInfo directory
-            ? FileItem.FromDirectory(directory, loadSmallIcon: false, loadLargeIcon: false, includeOwner: false)
-            : FileItem.FromFile((FileInfo)info, loadSmallIcon: false, loadLargeIcon: false, includeOwner: false);
-
         // Use the relative path as the visible name so the user can see where
         // each match lives. FullPath is preserved so Open / Reveal continue
         // to work.
-        return new FileItem
-        {
-            Name = rel,
-            FullPath = item.FullPath,
-            Kind = item.Kind,
-            IsDirectory = item.IsDirectory,
-            IsParent = false,
-            IsSearchResult = true,
-            Size = item.Size,
-            Modified = item.Modified,
-            Created = item.Created,
-            OwnerText = item.OwnerText,
-            AttributeText = item.AttributeText,
-            Icon = item.Icon,
-            LargeIcon = item.LargeIcon,
-        };
+        return info is DirectoryInfo directory
+            ? FileItem.FromDirectory(directory, loadSmallIcon: false, loadLargeIcon: false, includeOwner: false,
+                searchName: rel)
+            : FileItem.FromFile((FileInfo)info, loadSmallIcon: false, loadLargeIcon: false, includeOwner: false,
+                fileTypes: fileTypes, searchName: rel);
     }
 
     private static string MakeRelative(string root, string fullPath)

@@ -42,6 +42,7 @@ public partial class MainWindow
 
     private void HandlePathRequest(DataGrid grid, string requested)
     {
+        InvalidateNavigation(PaneOf(grid));
         var expanded = Environment.ExpandEnvironmentVariables(requested);
 
         try
@@ -51,12 +52,6 @@ public partial class MainWindow
         catch
         {
             SetStatus(Loc.F("Invalid path: {0}", requested));
-            return;
-        }
-
-        if (!Directory.Exists(expanded))
-        {
-            SetStatus(Loc.F("Folder not found: {0}", expanded));
             return;
         }
 

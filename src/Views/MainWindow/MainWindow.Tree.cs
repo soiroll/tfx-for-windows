@@ -9,10 +9,36 @@ namespace Tfx;
 
 public partial class MainWindow
 {
+    private int _treeGeneration;
+    private int _treeRevealVersion;
+    private bool _treeSyncQueued;
+    private bool _treeCollapseHandlerRegistered;
+    private string? _treeCollapsedPath;
+
     private async void LoadDrives()
     {
         LoadDisks();
-        FolderTree.Items.Clear();
+        if (!_treeCollapseHandlerRegistered)
+        {
+            FolderTree.AddHandler(TreeViewItem.CollapsedEvent, new RoutedEventHandler(FolderTree_Collapsed));
+            _treeCollapseHandlerRegistered = true;
+        }
+
+        var generation = ++_treeGeneration;
+        ++_treeRevealVersion;
+        _treeNodeLoads.Clear();
+        _lastFolderTreeSyncPath = null;
+        _treeCollapsedPath = null;
+        var previousGuard = _syncingFolderTree;
+        _syncingFolderTree = true;
+        try
+        {
+            FolderTree.Items.Clear();
+        }
+        finally
+        {
+            _syncingFolderTree = previousGuard;
+        }
 
         List<(string Path, bool HasChildren)> entries;
         try
@@ -28,7 +54,7 @@ public partial class MainWindow
                         bool hasChildren;
                         try
                         {
-                            hasChildren = FsHelpers.SafeEnumerateDirectories(path)
+                            hasChildren = new DirectoryInfo(path).EnumerateDirectories()
                                 .Any(directory => showHidden || !FsHelpers.IsHidden(directory));
                         }
                         catch
@@ -45,7 +71,10 @@ public partial class MainWindow
             return;
         }
 
-        FolderTree.Items.Clear();
+        if (generation != _treeGeneration)
+        {
+            return;
+        }
         foreach (var (path, hasChildren) in entries)
         {
             var item = new TreeViewItem
@@ -62,8 +91,11 @@ public partial class MainWindow
 
         // The tree was rebuilt from scratch — force the next sync to re-run
         // even if the pane path is unchanged.
-        _lastFolderTreeSyncPath = null;
-        QueueFolderTreeSyncToActivePane();
+        if (!string.Equals(_treeCollapsedPath, GetCurrentPath(_activeGrid), StringComparison.OrdinalIgnoreCase))
+        {
+            _lastFolderTreeSyncPath = null;
+            QueueFolderTreeSyncToActivePane();
+        }
     }
 
     private static TreeViewItem CreateFolderNode(string path)
@@ -101,25 +133,47 @@ public partial class MainWindow
     /// <summary>Collapses every node in the folder tree back to the roots.</summary>
     private void CollapseAllFolders()
     {
-        CollapseFolderItems();
-
-        // A folder-tree sync (QueueFolderTreeSyncToActivePane, posted at
-        // DispatcherPriority.Loaded) may still be pending and would re-expand the
-        // active path right after this collapse — making it look like one click
-        // didn't fully close the tree. Re-run the collapse at a lower priority so
-        // it runs after any such pending reveal and wins.
-        Dispatcher.BeginInvoke(CollapseFolderItems, System.Windows.Threading.DispatcherPriority.Background);
-    }
-
-    private void CollapseFolderItems()
-    {
-        foreach (var obj in FolderTree.Items)
+        CancelFolderTreeReveal();
+        var previousGuard = _syncingFolderTree;
+        _syncingFolderTree = true;
+        try
         {
-            if (obj is TreeViewItem item)
+            foreach (var obj in FolderTree.Items)
             {
-                CollapseTreeItem(item);
+                if (obj is TreeViewItem item)
+                {
+                    CollapseTreeItem(item);
+                }
             }
         }
+        finally
+        {
+            _syncingFolderTree = previousGuard;
+        }
+    }
+
+    private void FolderTree_Collapsed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingFolderTree || e.OriginalSource is not TreeViewItem { Tag: string collapsedPath })
+        {
+            return;
+        }
+
+        var path = GetCurrentPath(_activeGrid);
+        if (ArchivePath.TryParse(path, out var archive, out _))
+        {
+            path = Path.GetDirectoryName(archive) ?? archive;
+        }
+        if (IsSameOrDescendantTreePath(path, collapsedPath))
+        {
+            CancelFolderTreeReveal();
+        }
+    }
+
+    private void CancelFolderTreeReveal()
+    {
+        ++_treeRevealVersion;
+        _treeCollapsedPath = _lastFolderTreeSyncPath = GetCurrentPath(_activeGrid);
     }
 
     private static void CollapseTreeItem(TreeViewItem item)
@@ -134,81 +188,83 @@ public partial class MainWindow
         item.IsExpanded = false;
     }
 
-    private void FolderTree_Expanded(object sender, RoutedEventArgs e)
+    private async void FolderTree_Expanded(object sender, RoutedEventArgs e)
     {
-        if (e.OriginalSource is not TreeViewItem item || item.Tag is not string)
+        if (e.OriginalSource is TreeViewItem item)
         {
-            return;
+            await LoadTreeNodeChildrenAsync(item);
         }
-
-        PopulateFolderNodeAsync(item);
     }
 
-    // Nodes currently loading their children on the thread pool, so a rapid
-    // collapse/expand doesn't start a second enumeration for the same node.
-    private readonly HashSet<TreeViewItem> _treeNodesLoading = [];
+    // Manual expansion and the path reveal await the same enumeration for
+    // each node. A listing or explicit refresh can replace an older result.
+    private readonly Dictionary<TreeViewItem, Task<List<string>?>> _treeNodeLoads = [];
 
-    /// <summary>
-    /// Fills a node's children on user expansion, enumerating on the thread
-    /// pool — a slow disk or network folder no longer stalls the UI while the
-    /// tree opens. The synchronous <see cref="EnsureFolderNodeChildren"/> is
-    /// still used by the path-reveal walk, which needs children immediately;
-    /// whichever populates first wins.
-    /// </summary>
-    private async void PopulateFolderNodeAsync(TreeViewItem item)
+    private async Task LoadTreeNodeChildrenAsync(TreeViewItem item, bool refresh = false)
     {
-        if (item.Tag is not string path || !HasExpandPlaceholder(item) || !_treeNodesLoading.Add(item))
+        if (item.Tag is not string path || (!refresh && !HasExpandPlaceholder(item)))
         {
             return;
         }
 
-        try
+        if (refresh || !_treeNodeLoads.TryGetValue(item, out var load))
         {
             var showHidden = ShowHidden;
-            List<string> directories;
-            try
-            {
-                directories = await Task.Run(() =>
-                    FsHelpers.SafeEnumerateDirectories(path)
-                        .Where(d => showHidden || !FsHelpers.IsHidden(d))
-                        .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-                        .ToList());
-            }
-            catch
-            {
-                directories = [];
-            }
+            load = Task.Run(() => ReadTreeDirectories(path, showHidden));
+            _treeNodeLoads[item] = load;
+        }
 
-            // The sync path-reveal walk may have populated (or a reload reset)
-            // this node while we enumerated — only fill it if the placeholder
-            // is still in place.
-            if (!HasExpandPlaceholder(item))
+        while (true)
+        {
+            var directories = await load;
+            if (!_treeNodeLoads.TryGetValue(item, out var currentLoad))
             {
                 return;
             }
+            if (currentLoad != load)
+            {
+                // A refresh initiated while we were waiting superseded this
+                // enumeration. Reveal must wait for the refreshed children.
+                load = currentLoad;
+                continue;
+            }
+            _treeNodeLoads.Remove(item);
 
-            item.Items.Clear();
-            foreach (var directory in directories)
+            if (ReferenceEquals(FindRealizedTreeNode(path), item))
             {
-                item.Items.Add(CreateFolderNode(directory));
+                if (directories is not null)
+                {
+                    ApplyTreeNodeChildren(item, directories);
+                }
+                else if (HasExpandPlaceholder(item))
+                {
+                    ApplyTreeNodeChildren(item, []);
+                }
             }
-            if (directories.Count == 0)
-            {
-                // Nothing inside: collapse so the (now removed) expander state
-                // doesn't leave an open empty node.
-                item.IsExpanded = false;
-            }
+            return;
         }
-        finally
+    }
+
+    private static List<string>? ReadTreeDirectories(string path, bool showHidden)
+    {
+        try
         {
-            _treeNodesLoading.Remove(item);
+            return new DirectoryInfo(path).EnumerateDirectories()
+                .Where(directory => showHidden || !FsHelpers.IsHidden(directory))
+                .OrderBy(directory => directory.Name, StringComparer.CurrentCultureIgnoreCase)
+                .Select(directory => directory.FullName)
+                .ToList();
+        }
+        catch
+        {
+            return null;
         }
     }
 
     private static bool HasExpandPlaceholder(TreeViewItem item) =>
         item.Items.Count == 1 && item.Items[0] is null;
 
-    private void FolderTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+    private async void FolderTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         // A single click (selection change) reflects the folder in the active file
         // list. The _syncingFolderTree guard prevents the programmatic selection
@@ -218,13 +274,31 @@ public partial class MainWindow
             return;
         }
 
-        if (FolderTree.SelectedItem is TreeViewItem item && item.Tag is string path && Directory.Exists(path))
+        if (FolderTree.SelectedItem is TreeViewItem item && item.Tag is string path)
         {
             // The user clicked the node they want — the follow-up tree sync
             // must not scroll it to the top of the tree (see
             // SyncFolderTreeToActivePane).
-            _treeClickNavigation = true;
-            Navigate(_activeGrid, path, true);
+            var revealVersion = ++_treeRevealVersion;
+            // Navigation validates the target asynchronously. Suppress a
+            // queued reveal of the old pane path while that check is pending.
+            _lastFolderTreeSyncPath = GetCurrentPath(_activeGrid);
+            _treeCollapsedPath = null;
+            _treeClickNavigationPath = path;
+            var grid = _activeGrid;
+            var pane = PaneOf(grid);
+            var navigation = NavigateAsync(grid, path, true);
+            var navigationGeneration = _navigationGenerations.GetValueOrDefault(pane);
+            if (!await navigation && _activeGrid == grid &&
+                IsCurrentNavigation(pane, navigationGeneration) &&
+                revealVersion == _treeRevealVersion && ReferenceEquals(FolderTree.SelectedItem, item))
+            {
+                // Restore the current pane's selection if the clicked folder
+                // vanished. A newer navigation or collapse takes precedence.
+                _lastFolderTreeSyncPath = null;
+                _treeClickNavigationPath = GetCurrentPath(grid);
+                QueueFolderTreeSyncToActivePane();
+            }
         }
     }
 
@@ -271,40 +345,46 @@ public partial class MainWindow
         }
     }
 
-    // Last path the tree was synced to. Selection changes call
-    // UpdateActivePane → QueueFolderTreeSyncToActivePane on every arrow-key
-    // press; the sync itself walks and enumerates folders on the UI thread, so
-    // skip it entirely while the pane's path hasn't changed. Reset to null
-    // whenever the tree is rebuilt (LoadDrives) so the next sync re-runs.
     private string? _lastFolderTreeSyncPath;
+    private string? _treeClickNavigationPath;
 
-    // True while the pending navigation originated from a click on a folder
-    // tree node itself. That node is already where the user is looking, so the
-    // sync keeps it in place (plain BringIntoView) instead of scrolling it to
-    // the top of the tree.
-    private bool _treeClickNavigation;
-
-    private void SyncFolderTreeToActivePane()
+    private async void SyncFolderTreeToActivePane()
     {
-        var fromTreeClick = _treeClickNavigation;
-        _treeClickNavigation = false;
-
         var path = GetCurrentPath(_activeGrid);
+        var fromTreeClick = string.Equals(path, _treeClickNavigationPath, StringComparison.OrdinalIgnoreCase);
         if (string.Equals(path, _lastFolderTreeSyncPath, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
-        SyncFolderTreeToPath(path, scrollToTop: !fromTreeClick);
+
         _lastFolderTreeSyncPath = path;
+        _treeClickNavigationPath = null;
+        _treeCollapsedPath = null;
+        var version = ++_treeRevealVersion;
+        await SyncFolderTreeToPathAsync(path, version, scrollToTop: !fromTreeClick);
     }
 
     private void QueueFolderTreeSyncToActivePane()
     {
-        Dispatcher.BeginInvoke(() => SyncFolderTreeToActivePane(), System.Windows.Threading.DispatcherPriority.Loaded);
+        if (_treeSyncQueued)
+        {
+            return;
+        }
+        _treeSyncQueued = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _treeSyncQueued = false;
+            SyncFolderTreeToActivePane();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private void SyncFolderTreeToPath(string path, bool scrollToTop = true)
+    private bool IsCurrentTreeReveal(int version, string panePath) =>
+        version == _treeRevealVersion &&
+        string.Equals(panePath, GetCurrentPath(_activeGrid), StringComparison.OrdinalIgnoreCase);
+
+    private async Task SyncFolderTreeToPathAsync(string panePath, int version, bool scrollToTop)
     {
+        var path = panePath;
         if (ArchivePath.TryParse(path, out var archive, out _))
         {
             path = Path.GetDirectoryName(archive) ?? archive;
@@ -324,37 +404,59 @@ public partial class MainWindow
             return;
         }
 
+        var accumulated = root;
+        var rest = path.Length > root.Length ? path[root.Length..] : "";
+        var parts = rest.Split(
+            new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+            StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var part in parts)
+        {
+            if (!IsCurrentTreeReveal(version, panePath))
+            {
+                return;
+            }
+
+            var wasSyncing = _syncingFolderTree;
+            _syncingFolderTree = true;
+            try
+            {
+                current.IsExpanded = true;
+            }
+            finally
+            {
+                _syncingFolderTree = wasSyncing;
+            }
+            await LoadTreeNodeChildrenAsync(current);
+            if (!IsCurrentTreeReveal(version, panePath) ||
+                !ReferenceEquals(FindRealizedTreeNode(accumulated), current))
+            {
+                return;
+            }
+
+            accumulated = Path.Combine(accumulated, part);
+            var children = current.Items.OfType<TreeViewItem>();
+            var next = children.FirstOrDefault(item => item.Tag is string itemPath &&
+                            string.Equals(itemPath, accumulated, StringComparison.Ordinal))
+                ?? children.FirstOrDefault(item => item.Tag is string itemPath &&
+                            string.Equals(itemPath, accumulated, StringComparison.OrdinalIgnoreCase));
+            if (next is null)
+            {
+                break;
+            }
+
+            current = next;
+        }
+
+        if (!IsCurrentTreeReveal(version, panePath))
+        {
+            return;
+        }
+
+        var previousGuard = _syncingFolderTree;
         _syncingFolderTree = true;
         try
         {
-            var accumulated = root;
-            var rest = path.Length > root.Length ? path[root.Length..] : "";
-            var parts = rest.Split(
-                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                StringSplitOptions.RemoveEmptyEntries);
-
-            foreach (var part in parts)
-            {
-                // `current` is an ancestor of the target here, so expand it to
-                // reveal and realize the next level.
-                current.IsExpanded = true;
-                EnsureFolderNodeChildren(current);
-                accumulated = Path.Combine(accumulated, part);
-                var next = current.Items
-                    .OfType<TreeViewItem>()
-                    .FirstOrDefault(item => item.Tag is string itemPath &&
-                                            string.Equals(itemPath, accumulated, StringComparison.OrdinalIgnoreCase));
-                if (next is null)
-                {
-                    break;
-                }
-
-                current = next;
-            }
-
-            // Also expand the target node itself so the tree shows the same
-            // subfolders the file pane is listing (one level deeper than the
-            // selection). Populated lazily via the Expanded handler.
             if (current.Items.Count > 0)
             {
                 current.IsExpanded = true;
@@ -362,7 +464,7 @@ public partial class MainWindow
             current.IsSelected = true;
             if (scrollToTop)
             {
-                ScrollTreeNodeToTop(current);
+                ScrollTreeNodeToTop(current, version, panePath);
             }
             else
             {
@@ -371,7 +473,7 @@ public partial class MainWindow
         }
         finally
         {
-            _syncingFolderTree = false;
+            _syncingFolderTree = previousGuard;
         }
     }
 
@@ -381,10 +483,16 @@ public partial class MainWindow
     /// Deferred to after the pending layout pass so nodes expanded by the
     /// reveal walk above have their final positions.
     /// </summary>
-    private void ScrollTreeNodeToTop(TreeViewItem item)
+    private void ScrollTreeNodeToTop(TreeViewItem item, int version, string panePath)
     {
         Dispatcher.BeginInvoke(() =>
         {
+            if (!IsCurrentTreeReveal(version, panePath) || !item.IsSelected ||
+                item.Tag is not string path || !ReferenceEquals(FindRealizedTreeNode(path), item))
+            {
+                return;
+            }
+
             if (!item.IsVisible ||
                 FindVisualChild<ScrollViewer>(FolderTree) is not { } scrollViewer)
             {
@@ -400,26 +508,4 @@ public partial class MainWindow
         }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private void EnsureFolderNodeChildren(TreeViewItem item)
-    {
-        if (item.Tag is not string path)
-        {
-            return;
-        }
-
-        if (item.Items.Count > 0 && (item.Items.Count != 1 || item.Items[0] is not null))
-        {
-            return;
-        }
-
-        item.Items.Clear();
-        foreach (var directory in VisibleDirectories(path).OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase))
-        {
-            item.Items.Add(CreateFolderNode(directory));
-        }
-    }
-
-    private IEnumerable<string> VisibleDirectories(string path) =>
-        FsHelpers.SafeEnumerateDirectories(path)
-            .Where(directory => ShowHidden || !FsHelpers.IsHidden(directory));
 }

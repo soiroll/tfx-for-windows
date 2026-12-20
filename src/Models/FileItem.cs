@@ -224,21 +224,27 @@ public sealed class FileItem : INotifyPropertyChanged
     /// metadata (attributes, timestamps) — e.g. one produced by directory
     /// enumeration — so no extra file-system round trip happens per entry.
     /// </summary>
-    public static FileItem FromDirectory(DirectoryInfo info, bool loadSmallIcon, bool loadLargeIcon, bool includeOwner)
+    public static FileItem FromDirectory(DirectoryInfo info, bool loadSmallIcon, bool loadLargeIcon, bool includeOwner) =>
+        FromDirectory(info, loadSmallIcon, loadLargeIcon, includeOwner, null);
+
+    internal static FileItem FromDirectory(DirectoryInfo info, bool loadSmallIcon, bool loadLargeIcon, bool includeOwner,
+        string? searchName)
     {
         var modified = SafeWriteTime(info);
         var created = SafeCreationTime(info);
         return new FileItem
         {
-            Name = info.Name,
+            Name = searchName ?? info.Name,
             FullPath = info.FullName,
             Kind = Loc.T("File folder"),
             IsDirectory = true,
+            IsSearchResult = searchName is not null,
             Modified = modified,
             Created = created,
             OwnerText = includeOwner ? SafeOwner(info) : "",
             AttributeText = FormatAttributes(info.Attributes),
-            IconGlyph = FolderGlyph,
+            // Search rows historically use the default document glyph.
+            IconGlyph = searchName is null ? FolderGlyph : DocumentGlyph,
             Icon = loadSmallIcon ? IconCache.GetFolderIcon() : null,
             LargeIcon = loadLargeIcon ? IconCache.GetFolderIconLarge() : null
         };
@@ -294,9 +300,9 @@ public sealed class FileItem : INotifyPropertyChanged
         FromFile(info, loadSmallIcon, loadLargeIcon, includeOwner, null);
 
     internal static FileItem FromFile(FileInfo info, bool loadSmallIcon, bool loadLargeIcon, bool includeOwner,
-        Dictionary<string, (string Kind, string Glyph)>? fileTypes)
+        Dictionary<string, (string Kind, string Glyph)>? fileTypes, string? searchName = null)
     {
-        // Scope the cache to one listing so unusual extensions aren't retained.
+        // Scope the cache to one listing or search so unusual extensions aren't retained.
         var extension = Path.GetExtension(info.Name.AsSpan());
         (string Kind, string Glyph) type;
         if (fileTypes is null || !fileTypes.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(extension, out type))
@@ -310,15 +316,16 @@ public sealed class FileItem : INotifyPropertyChanged
         var created = SafeCreationTime(info);
         return new FileItem
         {
-            Name = info.Name,
+            Name = searchName ?? info.Name,
             FullPath = info.FullName,
             Kind = type.Kind,
+            IsSearchResult = searchName is not null,
             Size = info.Length,
             Modified = modified,
             Created = created,
             OwnerText = includeOwner ? SafeOwner(info) : "",
             AttributeText = FormatAttributes(info.Attributes),
-            IconGlyph = type.Glyph,
+            IconGlyph = searchName is null ? type.Glyph : DocumentGlyph,
             Icon = loadSmallIcon ? IconCache.GetFileIcon(info.FullName) : null,
             LargeIcon = loadLargeIcon ? IconCache.GetFileIconLarge(info.FullName) : null
         };

@@ -655,7 +655,7 @@ public partial class MainWindow
     /// directory" command is sent to the shell and its marked output is read in
     /// <see cref="OnTerminalPtyOutput"/>.
     /// </summary>
-    private void TerminalSyncCwd_Click(object sender, RoutedEventArgs e)
+    private async void TerminalSyncCwd_Click(object sender, RoutedEventArgs e)
     {
         var pty = _terminalPty;
         if (pty is not { IsRunning: true })
@@ -666,9 +666,11 @@ public partial class MainWindow
         // Multiplexer present → query it out-of-band (nothing typed into the shell).
         if (TryGetMultiplexerCwd(out var muxPath))
         {
-            NavigateSyncedCwd(muxPath);
-            SetStatus(Loc.F("Synced to {0}", muxPath));
             Terminal.Focus();
+            if (await NavigateSyncedCwdAsync(muxPath) && ReferenceEquals(pty, _terminalPty))
+            {
+                SetStatus(Loc.F("Synced to {0}", muxPath));
+            }
             return;
         }
 
@@ -684,8 +686,8 @@ public partial class MainWindow
         if (activeKind == TerminalShellKind.PowerShell &&
             !string.IsNullOrEmpty(tracked) && Directory.Exists(tracked))
         {
-            NavigateSyncedCwd(tracked);
             Terminal.Focus();
+            await NavigateSyncedCwdAsync(tracked);
             return;
         }
 
@@ -781,27 +783,21 @@ public partial class MainWindow
         return path.Length > 0;
     }
 
-    private void NavigateSyncedCwd(string candidate)
+    private async Task<bool> NavigateSyncedCwdAsync(string candidate)
     {
         candidate = candidate.Trim().Trim('"');
         if (candidate.Length == 0 || ArchivePath.Contains(candidate))
         {
-            return;
+            return false;
         }
         try
         {
-            if (Directory.Exists(candidate))
-            {
-                var full = Path.GetFullPath(candidate);
-                if (!string.Equals(GetCurrentPath(_activeGrid), full, StringComparison.OrdinalIgnoreCase))
-                {
-                    Navigate(_activeGrid, full, true);
-                }
-            }
+            var full = Path.GetFullPath(candidate);
+            return await NavigateAsync(_activeGrid, full, true, reloadSamePath: false);
         }
         catch
         {
-            // ignore an unreadable path
+            return false;
         }
     }
 

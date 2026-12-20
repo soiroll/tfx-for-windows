@@ -26,20 +26,19 @@ public partial class MainWindow
     /// Points the active file pane at the folder the terminal-launched tfx sent.
     /// Focus is left where it is (normally the terminal that issued the command).
     /// </summary>
-    private void OnInstanceLinkFolder(string folder)
+    private async void OnInstanceLinkFolder(string folder)
     {
-        if (!TryResolveStartupFolder(folder, out var full) || ArchivePath.Contains(full))
+        if (!TryExpandFolderPath(folder, out var full) || ArchivePath.Contains(full))
         {
             SetStatus(Loc.F("Folder not found: {0}", folder));
             return;
         }
 
-        if (!string.Equals(GetCurrentPath(_activeGrid), full, StringComparison.OrdinalIgnoreCase))
+        // No selection name: the load skips ApplyPendingSelection's focus step.
+        // Even a same-path request must supersede an earlier pending navigation.
+        if (await NavigateAsync(_activeGrid, full, true, selectName: null, reloadSamePath: false))
         {
-            // No selection name: the load then skips ApplyPendingSelection's
-            // focus step, which would pull focus from the terminal into the list.
-            Navigate(_activeGrid, full, true, selectName: null);
+            SetStatus(Loc.F("Synced to {0}", full));
         }
-        SetStatus(Loc.F("Synced to {0}", full));
     }
 }

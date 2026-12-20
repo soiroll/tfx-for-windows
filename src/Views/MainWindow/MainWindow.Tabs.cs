@@ -108,6 +108,7 @@ public partial class MainWindow
         SetActiveTabIndex(pane, Math.Clamp(activeIndex, 0, tabs.Count - 1));
         var active = tabs[ActiveTabIndexOf(pane)];
         var previousPath = PathOf(pane);
+        InvalidateNavigation(pane);
         SetPathOf(pane, active.Path);
 
         if (!string.Equals(previousPath, active.Path, StringComparison.OrdinalIgnoreCase))
@@ -206,6 +207,7 @@ public partial class MainWindow
         }
 
         // The listing is about to show another tab's folder.
+        InvalidateNavigation(pane);
         CloseQuickPreview();
         SetActiveTabIndex(pane, index);
         var tab = tabs[index];

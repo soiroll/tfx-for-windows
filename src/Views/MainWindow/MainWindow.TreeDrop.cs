@@ -193,13 +193,24 @@ public partial class MainWindow
         }
     }
 
+    private static bool IsSameOrDescendantTreePath(string path, string ancestor,
+        StringComparison comparison = StringComparison.OrdinalIgnoreCase)
+    {
+        path = Path.TrimEndingDirectorySeparator(path);
+        ancestor = Path.TrimEndingDirectorySeparator(ancestor);
+        var prefix = Path.EndsInDirectorySeparator(ancestor)
+            ? ancestor
+            : ancestor + Path.DirectorySeparatorChar;
+        return string.Equals(path, ancestor, comparison) || path.StartsWith(prefix, comparison);
+    }
+
     /// <summary>Finds the tree node for a path among already-created nodes only
     /// (never expands or enumerates anything).</summary>
     private TreeViewItem? FindRealizedTreeNode(string path)
     {
         var wanted = Path.TrimEndingDirectorySeparator(path);
 
-        TreeViewItem? Find(ItemCollection items)
+        TreeViewItem? Find(ItemCollection items, StringComparison comparison)
         {
             foreach (var obj in items)
             {
@@ -208,11 +219,12 @@ public partial class MainWindow
                     continue;
                 }
                 if (item.Tag is string tag &&
-                    string.Equals(Path.TrimEndingDirectorySeparator(tag), wanted, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(Path.TrimEndingDirectorySeparator(tag), wanted, comparison))
                 {
                     return item;
                 }
-                if (item.Items.Count > 0 && !HasExpandPlaceholder(item) && Find(item.Items) is { } found)
+                if (item.Tag is string ancestor && IsSameOrDescendantTreePath(wanted, ancestor, comparison) &&
+                    item.Items.Count > 0 && !HasExpandPlaceholder(item) && Find(item.Items, comparison) is { } found)
                 {
                     return found;
                 }
@@ -220,33 +232,22 @@ public partial class MainWindow
             return null;
         }
 
-        return Find(FolderTree.Items);
+        return Find(FolderTree.Items, StringComparison.Ordinal)
+            ?? Find(FolderTree.Items, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
     /// Re-enumerates a node's children against the disk, keeping existing
     /// child nodes (and their expansion state) for folders that still exist.
     /// </summary>
-    private void RefreshTreeNodeChildren(TreeViewItem node)
+    private async void RefreshTreeNodeChildren(TreeViewItem node)
     {
-        if (node.Tag is not string path || HasExpandPlaceholder(node))
+        if (HasExpandPlaceholder(node) && !_treeNodeLoads.ContainsKey(node))
         {
             return;
         }
 
-        List<string> directories;
-        try
-        {
-            directories = VisibleDirectories(path)
-                .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
-        }
-        catch
-        {
-            return;
-        }
-
-        ApplyTreeNodeChildren(node, directories);
+        await LoadTreeNodeChildrenAsync(node, refresh: true);
     }
 
     /// <summary>
@@ -264,14 +265,17 @@ public partial class MainWindow
         var directories = items
             .Where(i => i.IsDirectory && !i.IsParent)
             .Select(i => i.FullPath)
-            .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
+        // The pane's listing supersedes any in-flight enumeration. Unopened
+        // nodes can also reuse it, avoiding another disk scan on reveal.
+        _treeNodeLoads.Remove(node);
         ApplyTreeNodeChildren(node, directories);
 
         // Same rule as the pane→tree reveal: the active pane's folder node
         // stays expanded so the subfolders the list is showing (e.g. a folder
         // that was just created) are visible in the tree.
         if (node.Items.Count > 0 &&
+            !string.Equals(_treeCollapsedPath, GetCurrentPath(_activeGrid), StringComparison.OrdinalIgnoreCase) &&
             string.Equals(
                 Path.TrimEndingDirectorySeparator(path),
                 Path.TrimEndingDirectorySeparator(GetCurrentPath(_activeGrid)),
@@ -288,35 +292,49 @@ public partial class MainWindow
     /// </summary>
     private void ApplyTreeNodeChildren(TreeViewItem node, IReadOnlyList<string> directories)
     {
-        if (HasExpandPlaceholder(node))
+        if (!HasExpandPlaceholder(node) &&
+            node.Items.Count == directories.Count &&
+            node.Items.OfType<TreeViewItem>().Select(i => i.Tag as string)
+                .SequenceEqual(directories, StringComparer.Ordinal))
         {
-            return; // never expanded: enumerates on expansion anyway
+            return;
         }
 
         var existing = node.Items.OfType<TreeViewItem>()
             .Where(i => i.Tag is string)
-            .GroupBy(i => (string)i.Tag, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            .ToList();
+        var wanted = new HashSet<string>(directories, StringComparer.Ordinal);
 
-        // Detaching the selected node (or one of its ancestors) during the
-        // rebuild makes the TreeView move its selection, and the unguarded
-        // SelectedItemChanged would then NAVIGATE the active pane (e.g. after
-        // a paste, the pane jumped to the refreshed parent folder). Suppress
-        // selection-driven navigation for the whole synchronous rebuild;
-        // re-adding the same node instance (IsSelected still true) restores
-        // the selection before the guard lifts.
+        // Keep surviving nodes attached so selection and expansion state
+        // are preserved. Suppress navigation if the selected node disappears.
         var previousGuard = _syncingFolderTree;
         _syncingFolderTree = true;
         try
         {
-            // A realized-empty node (leaf) goes through the same rebuild: since
-            // the child list is already known, the new nodes are added directly
-            // — no lazy placeholder, which would render as a blank row and
-            // would never populate without a collapse / re-expand.
-            node.Items.Clear();
-            foreach (var directory in directories)
+            for (var index = node.Items.Count - 1; index >= 0; index--)
             {
-                node.Items.Add(existing.TryGetValue(directory, out var old) ? old : CreateFolderNode(directory));
+                if (node.Items[index] is not TreeViewItem child ||
+                    child.Tag is not string childPath || !wanted.Contains(childPath))
+                {
+                    node.Items.RemoveAt(index);
+                }
+            }
+
+            var byPath = existing.ToDictionary(i => (string)i.Tag, StringComparer.Ordinal);
+            for (var index = 0; index < directories.Count; index++)
+            {
+                var directory = directories[index];
+                if (!byPath.TryGetValue(directory, out var child))
+                {
+                    node.Items.Insert(index, CreateFolderNode(directory));
+                    continue;
+                }
+
+                if (index >= node.Items.Count || !ReferenceEquals(node.Items[index], child))
+                {
+                    node.Items.Remove(child);
+                    node.Items.Insert(index, child);
+                }
             }
 
             if (node.Items.Count == 0)

@@ -102,8 +102,8 @@ public partial class MainWindow : Window
 
         _suspendSettingsSave = true;
         var initial = ResolveInitialPath(out var explicitLeftStart);
-        Navigate(LeftGrid, initial, false);
-        Navigate(RightGrid, ResolveInitialRightPath(), false);
+        CommitNavigation(LeftGrid, initial);
+        CommitNavigation(RightGrid, ResolveInitialRightPath());
         InitializeTabs(explicitLeftStart);
         ApplyLayoutSettings();
         // Always land on the left pane at startup so the user opens onto
@@ -211,7 +211,10 @@ public partial class MainWindow : Window
     /// Expands a command-line folder argument (<c>~</c>, <c>~/sub</c>, and
     /// <c>%VARS%</c>) and returns its full path when it exists.
     /// </summary>
-    internal static bool TryResolveStartupFolder(string raw, out string fullPath)
+    internal static bool TryResolveStartupFolder(string raw, out string fullPath) =>
+        TryExpandFolderPath(raw, out fullPath) && Directory.Exists(fullPath);
+
+    private static bool TryExpandFolderPath(string raw, out string fullPath)
     {
         fullPath = "";
         try
@@ -224,11 +227,8 @@ public partial class MainWindow : Window
             }
 
             expanded = Environment.ExpandEnvironmentVariables(expanded);
-            if (Directory.Exists(expanded))
-            {
-                fullPath = Path.GetFullPath(expanded);
-                return true;
-            }
+            fullPath = Path.GetFullPath(expanded);
+            return true;
         }
         catch
         {
@@ -966,18 +966,27 @@ public partial class MainWindow : Window
     {
         var path = PathOf(pane);
         var footer = pane == Pane.Left ? LeftPaneStatusText : RightPaneStatusText;
-        var visibleCount = ItemsOf(pane).Count(i => !i.IsParent);
+        var items = ItemsOf(pane);
+        // Directory and archive listings place the parent row first; search has none.
+        var visibleCount = items.Count - (items.Count > 0 && items[0].IsParent ? 1 : 0);
         var hiddenCount = !IsPaneInSearchMode(pane) && _hiddenCounts.TryGetValue(pane, out var counts)
             && string.Equals(counts.Path, path, StringComparison.OrdinalIgnoreCase)
             ? counts.Count : 0;
-        var selected = (_settings.ViewMode == ViewMode.Icons
+        var selected = _settings.ViewMode == ViewMode.Icons
             ? IconViewOf(pane).SelectedItems.OfType<FileItem>()
-            : SelectedItems(GridOf(pane))).Where(i => !i.IsParent).ToList();
-        var totalSize = selected.Where(i => !i.IsDirectory).Sum(i => i.Size);
+            : SelectedItems(GridOf(pane));
+        var selectedCount = 0;
+        long totalSize = 0;
+        foreach (var item in selected)
+        {
+            if (item.IsParent) continue;
+            selectedCount++;
+            if (!item.IsDirectory) totalSize = checked(totalSize + item.Size);
+        }
         var sizeText = totalSize > 0 ? $" ({FileItem.FormatSize(totalSize)})" : "";
-        var selection = selected.Count == 0
+        var selection = selectedCount == 0
             ? Loc.T("No selection")
-            : Loc.F("{0} selected{1}", selected.Count, sizeText);
+            : Loc.F("{0} selected{1}", selectedCount, sizeText);
         var branch = GetDisplayBranch(pane);
         var fields = new[]
         {
@@ -1198,15 +1207,11 @@ public partial class MainWindow : Window
         // Flush synchronously — a debounced save pending at exit would be lost.
         SaveSettingsNow();
 
-        _previewCts?.Cancel();
-        _previewCts?.Dispose();
-        _previewCts = null;
-        _leftReloadCts?.Cancel();
-        _leftReloadCts?.Dispose();
-        _leftReloadCts = null;
-        _rightReloadCts?.Cancel();
-        _rightReloadCts?.Dispose();
-        _rightReloadCts = null;
+        CancelPersistentPreview(clearBrowser: false);
+        InvalidateNavigation(Pane.Left);
+        InvalidateNavigation(Pane.Right);
+        InvalidateListing(Pane.Left);
+        InvalidateListing(Pane.Right);
 
         DisposeInstanceLink();
         DisposeAutoRefresh();

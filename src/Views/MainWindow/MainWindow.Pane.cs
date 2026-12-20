@@ -74,6 +74,7 @@ public partial class MainWindow
         SyncDiskSelectionToActivePane();
         if (paneChanged)
         {
+            SchedulePreviewUpdate(ActiveSelectedItems());
             UpdateStatus();
         }
     }
@@ -116,6 +117,7 @@ public partial class MainWindow
         }
         else
         {
+            InvalidateNavigation(Pane.Right);
             RightPaneColumn.Width = new GridLength(0);
             if (_activeGrid == RightGrid)
             {
@@ -166,7 +168,7 @@ public partial class MainWindow
 
     private void SwapPanes_Click(object sender, RoutedEventArgs e) => SwapPanes();
 
-    private void SwapPanes()
+    private async void SwapPanes()
     {
         if (RightPaneColumn.Width.Value <= 0)
         {
@@ -183,12 +185,31 @@ public partial class MainWindow
             return;
         }
 
-        Navigate(LeftGrid, oldRightPath, false);
-        Navigate(RightGrid, oldLeftPath, false);
+        var leftGeneration = InvalidateNavigation(Pane.Left);
+        var rightGeneration = InvalidateNavigation(Pane.Right);
+        var (leftValid, rightValid) = await Task.Run(() =>
+            (IsNavigablePath(oldLeftPath), IsNavigablePath(oldRightPath)));
+        if (!IsCurrentNavigation(Pane.Left, leftGeneration)
+            || !IsCurrentNavigation(Pane.Right, rightGeneration)
+            || RightPaneColumn.Width.Value <= 0)
+        {
+            return;
+        }
+        if (!leftValid || !rightValid)
+        {
+            SetStatus(Loc.F("Folder not found: {0}", leftValid ? oldRightPath : oldLeftPath));
+            return;
+        }
+
+        CommitNavigation(LeftGrid, oldRightPath);
+        CommitNavigation(RightGrid, oldLeftPath);
 
         // Follow the path: the active pane physically moves to the other side
         // so the user stays on the same folder they were viewing.
-        UpdateActivePane(activeWasLeft ? RightGrid : LeftGrid);
+        if (activeWasLeft == (_activeGrid == LeftGrid))
+        {
+            UpdateActivePane(activeWasLeft ? RightGrid : LeftGrid);
+        }
         SaveSettings();
     }
 

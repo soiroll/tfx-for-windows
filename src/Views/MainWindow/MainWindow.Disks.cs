@@ -74,7 +74,7 @@ public partial class MainWindow
         {
             return;
         }
-        if (DisksList.SelectedItem is DiskEntry disk && Directory.Exists(disk.Path))
+        if (DisksList.SelectedItem is DiskEntry disk)
         {
             Navigate(_activeGrid, disk.Path, true);
         }
@@ -87,7 +87,7 @@ public partial class MainWindow
         // the completed click itself.
         if (FindVisualAncestor<ListBoxItem>(e.OriginalSource as DependencyObject) is { Content: DiskEntry disk }
             && !FsHelpers.SamePath(GetCurrentPath(_activeGrid), disk.Path)
-            && Directory.Exists(disk.Path))
+           )
         {
             Navigate(_activeGrid, disk.Path, true);
         }
