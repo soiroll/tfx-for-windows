@@ -10,6 +10,7 @@
 - Recursive search creates one row per match, reuses batch and file-type metadata, and updates the item count without scanning the entire result set. Incremental selection and result display are preserved.
 - The persistent preview stops loading while hidden and cancels superseded renders. A PDF disk-cache hit no longer encodes and writes the same cached image again.
 - Git directory badge aggregation runs on the background worker before the results are applied to the file list.
+- File rows share the eight possible attribute labels, and the optional Owner column requests only owner information from Windows access control.
 
 ### Security
 

@@ -364,8 +364,8 @@ public sealed class FileItem : INotifyPropertyChanged
         try
         {
             FileSystemSecurity security = info is DirectoryInfo directory
-                ? directory.GetAccessControl()
-                : ((FileInfo)info).GetAccessControl();
+                ? directory.GetAccessControl(AccessControlSections.Owner)
+                : ((FileInfo)info).GetAccessControl(AccessControlSections.Owner);
             return security.GetOwner(typeof(NTAccount))?.Value ?? "";
         }
         catch
@@ -376,10 +376,21 @@ public sealed class FileItem : INotifyPropertyChanged
 
     private static string FormatAttributes(FileAttributes attributes)
     {
-        var kind = attributes.HasFlag(FileAttributes.Directory) ? 'd' : '-';
-        var readable = attributes.HasFlag(FileAttributes.Hidden) || attributes.HasFlag(FileAttributes.System) ? '-' : 'r';
-        var writable = attributes.HasFlag(FileAttributes.ReadOnly) ? '-' : 'w';
-        var executable = attributes.HasFlag(FileAttributes.Directory) ? 'x' : '-';
-        return $"{kind}{readable}{writable}{executable}{readable}{writable}{executable}";
+        // Every row uses one of only eight combinations. Share the strings
+        // rather than allocating the same formatted attribute text per entry.
+        var isDirectory = (attributes & FileAttributes.Directory) != 0;
+        var readable = (attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0;
+        var writable = (attributes & FileAttributes.ReadOnly) == 0;
+        return (isDirectory, readable, writable) switch
+        {
+            (true, true, true) => "drwxrwx",
+            (true, true, false) => "dr-xr-x",
+            (true, false, true) => "d-wx-wx",
+            (true, false, false) => "d--x--x",
+            (false, true, true) => "-rw-rw-",
+            (false, true, false) => "-r--r--",
+            (false, false, true) => "--w--w-",
+            _ => "-------"
+        };
     }
 }
