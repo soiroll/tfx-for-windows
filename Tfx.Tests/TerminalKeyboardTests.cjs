@@ -206,7 +206,7 @@ test('Initialization and tab updates respect focus; padding clicks focus the ter
   assert.equal(output.focuses, 2);
 });
 
-test('Drop focus reports remain distinct from user input with identical bytes', () => {
+test('Focus reports and other automatic replies remain distinct from user input', () => {
   const context = { self: {}, setTimeout, clearTimeout };
   runInNewContext(readFileSync(join(__dirname, '../Assets/terminal/xterm.js'), 'utf8'), context);
   const realShell = new context.self.Terminal();
@@ -222,11 +222,13 @@ test('Drop focus reports remain distinct from user input with identical bytes', 
   realShell.paste('\x1b[I');
   realShell.paste('\x1b[O');
   core.coreService.triggerDataEvent('\x1b[0n');
+  realShell.paste('\x1b[0n');
   assert.deepEqual(page.messages, [
     { type: 'focusReport', dataB64: 'G1tJ' },
     { type: 'focusReport', dataB64: 'G1tP' },
     { type: 'input', dataB64: 'G1tJ' },
     { type: 'input', dataB64: 'G1tP' },
+    { type: 'input', dataB64: 'G1swbg==', userInput: false },
     { type: 'input', dataB64: 'G1swbg==' }
   ]);
 });

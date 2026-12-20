@@ -16,6 +16,9 @@
 - Git approval discovery shares one storage-directory validation across a lexical ancestor search and runs off the UI thread. Each approval record is still checked individually and persistent approval is read again immediately before Git starts.
 - Recursive search with an active column sort now sorts new batches and merges them with published results on a worker. Column changes reorder the current result set in the background while preserving incremental display, selection and scroll position.
 - A new listing cancels superseded background directory refreshes, avoiding unnecessary enumeration and row construction after navigation or search.
+- Superseded folder validation cancels queued work. A committed path or tab change clears the previous listing and selection before loading the new rows, preventing stale file operations if loading is slow or fails. Archive navigation also validates the ZIP directory and requested internal folder before changing history.
+- Directory enumeration errors are reported on explicit reload. An incomplete automatic refresh preserves existing rows instead of interpreting an unreadable directory as empty.
+- Terminal folder synchronization identifies each shell response and ties it to the initiating pane, tab, shell session and navigation generation. Process discovery and directory checks run in the background, and a superseding movement or genuine terminal input cancels the synchronization.
 - The user-command approval menu computes only revocation keys and counts duplicate names once, avoiding full command fingerprint calculations and repeated scans on opening a file context menu.
 
 ### Security

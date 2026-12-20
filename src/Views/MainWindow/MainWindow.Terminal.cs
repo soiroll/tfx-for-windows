@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -41,12 +42,20 @@ public partial class MainWindow
     // redraw via the alternate screen and cursor moves, so the marker line often
     // has no CR/LF after it. Both markers are emitted by a single print, so they
     // stay contiguous in the output regardless of redraws.
-    private const string CwdMarker = "[tfx:cwd]";
-    private const string CwdMarkerEnd = "[tfx:end]";
     private TerminalShellKind _terminalShellKind = TerminalShellKind.PowerShell;
+    private CwdSyncRequest? _cwdSyncRequest;
     private bool _cwdSyncPending;
     private readonly List<byte> _cwdSyncBytes = new();
-    private DispatcherTimer? _cwdSyncTimer;
+
+    private sealed record CwdSyncRequest(DataGrid Grid, PaneTab Tab, ConPty Pty,
+        ShellSession Session, long NavigationGeneration)
+    {
+        public TerminalCwdMarker Marker { get; } = new();
+        public CancellationTokenSource Cancellation { get; } = new();
+        public bool NavigationStarted { get; set; }
+        public TaskCompletionSource<string?> Response { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     // One output filter, bounded queue and WebView acknowledgement stream per
     // shell. Only the output buffer is shared with the PTY reader thread.
@@ -179,6 +188,7 @@ public partial class MainWindow
                 IsInside(Keyboard.FocusedElement as DependencyObject, TerminalHost);
             _terminalPaneOpen = false;
             _terminalDropGeneration++;
+            EndCwdSync();
             // Remember the current (possibly user-dragged) height before collapsing
             // so reopening restores that size instead of the default.
             if (TerminalRow.Height.IsAbsolute && TerminalRow.Height.Value >= 80)
@@ -408,6 +418,7 @@ public partial class MainWindow
                             !(bytes.AsSpan().SequenceEqual("\u001b[I"u8) || bytes.AsSpan().SequenceEqual("\u001b[O"u8)))
                         {
                             _terminalDropGeneration++;
+                            if (msg.userInput is not false) EndCwdSync();
                         }
                         _terminalPty.WriteBytes(bytes);
                     }
@@ -445,6 +456,7 @@ public partial class MainWindow
                 break;
             case "outputActivated":
                 _terminalDropGeneration++;
+                EndCwdSync();
                 break;
             case "focusFiles":
                 // The user pressed the focusFilePane shortcut inside the terminal.
@@ -470,6 +482,7 @@ public partial class MainWindow
     {
         public string type { get; set; } = "";
         public string? dataB64 { get; set; }
+        public bool? userInput { get; set; }
         public int cols { get; set; }
         public int rows { get; set; }
         public string? message { get; set; }
@@ -736,74 +749,118 @@ public partial class MainWindow
     private async void TerminalSyncCwd_Click(object sender, RoutedEventArgs e)
     {
         var pty = _terminalPty;
-        if (pty is not { IsRunning: true })
+        var session = _terminalSession;
+        if (pty is not { IsRunning: true } || session is null)
         {
             return;
         }
 
-        // Multiplexer present → query it out-of-band (nothing typed into the shell).
-        if (TryGetMultiplexerCwd(out var muxPath))
-        {
-            Terminal.Focus();
-            if (await NavigateSyncedCwdAsync(muxPath) && ReferenceEquals(pty, _terminalPty))
-            {
-                SetStatus(Loc.F("Synced to {0}", muxPath));
-            }
-            return;
-        }
-
-        // The active shell may be a sub-shell launched inside the one tfx started
-        // (e.g. `cmd` typed at a PowerShell prompt). Re-detect it from the process
-        // tree so the right method is used and a stale tracked value isn't trusted.
-        var activeKind = DetectActiveShellKind(pty.ProcessId);
-
-        // OSC-tracked cwd is reliable only for a PowerShell foreground (tfx injects
-        // the reporter there). A cmd / bash sub-shell doesn't update it, so its
-        // value would be stale — fall through to that shell's own query instead.
-        var tracked = _terminalSession?.Output.CurrentDirectory;
-        if (activeKind == TerminalShellKind.PowerShell &&
-            !string.IsNullOrEmpty(tracked) && Directory.Exists(tracked))
-        {
-            Terminal.Focus();
-            await NavigateSyncedCwdAsync(tracked);
-            return;
-        }
-
-        // Ask the active shell to print its working directory, bracketed by the
-        // start/end markers so the output is parsed regardless of trailing newline.
-        var command = activeKind switch
-        {
-            TerminalShellKind.Cmd => $"echo {CwdMarker}%CD%{CwdMarkerEnd}",
-            TerminalShellKind.Bash => $"printf '{CwdMarker}%s{CwdMarkerEnd}\\n' \"$PWD\"",
-            _ => $"Write-Output (\"{CwdMarker}\" + $PWD.ProviderPath + \"{CwdMarkerEnd}\")",
-        };
-
-        BeginCwdSync();
+        EndCwdSync();
+        var grid = _activeGrid;
+        var pane = PaneOf(grid);
+        var request = new CwdSyncRequest(grid, ActiveTab(pane), pty, session,
+            InvalidateNavigation(pane));
+        _cwdSyncRequest = request;
+        var shellPid = pty.ProcessId;
+        var launchKind = _terminalShellKind;
+        var token = request.Cancellation.Token;
         try
         {
+            Terminal.Focus();
+            // Multiplexer present → query it out-of-band (nothing typed into the shell).
+            var (muxPath, failedSession) = await Task.Run(() => GetMultiplexerCwd(shellPid, token), token);
+            if (!IsCurrentCwdSync(request))
+                return;
+            if (muxPath is not null)
+            {
+                if (await NavigateSyncedCwdAsync(request, muxPath) && IsCurrentCwdSyncContext(request))
+                    SetStatus(Loc.F("Synced to {0}", muxPath));
+                return;
+            }
+            if (failedSession is not null) SetStatus(Loc.F("wtmux query failed (session {0})", failedSession));
+
+            // The active shell may be a sub-shell launched inside the one tfx started.
+            // Detect it from the process tree before trusting the tracked value.
+            var activeKind = await Task.Run(() => DetectActiveShellKind(shellPid, launchKind), token);
+            if (!IsCurrentCwdSync(request))
+                return;
+
+            // Only the PowerShell foreground has tfx's injected OSC reporter.
+            // A missing tracked folder falls back to the active shell's query.
+            var tracked = session.Output.CurrentDirectory;
+            if (activeKind == TerminalShellKind.PowerShell && !string.IsNullOrEmpty(tracked))
+            {
+                var exists = await Task.Run(() => Directory.Exists(tracked), token);
+                if (!IsCurrentCwdSync(request))
+                    return;
+                if (exists)
+                {
+                    await NavigateSyncedCwdAsync(request, tracked);
+                    return;
+                }
+            }
+
+            // Ask the active shell for its cwd. The unique markers prevent an
+            // earlier command's delayed output from satisfying this request.
+            var start = request.Marker.Start;
+            var end = request.Marker.End;
+            var command = activeKind switch
+            {
+                TerminalShellKind.Cmd => $"echo {start}\"%CD%\"{end}",
+                TerminalShellKind.Bash => $"printf '{start}%s{end}\\n' \"$PWD\"",
+                _ => $"Write-Output (\"{start}\" + $PWD.ProviderPath + \"{end}\")",
+            };
+
+            _cwdSyncBytes.Clear();
+            _cwdSyncPending = true;
             _terminalDropGeneration++;
             pty.WriteBytes(Encoding.UTF8.GetBytes(command + "\r"));
+            var candidate = await request.Response.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            if (candidate is not null && IsCurrentCwdSync(request))
+                await NavigateSyncedCwdAsync(request, candidate);
         }
-        catch
+        catch (TimeoutException)
         {
-            EndCwdSync();
+            // A shell may not respond, for example while a command is running.
         }
-        Terminal.Focus();
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (IsCurrentCwdSync(request))
+                SetStatus(Loc.F("Terminal synchronization failed: {0}", ex.Message));
+        }
+        finally
+        {
+            if (ReferenceEquals(_cwdSyncRequest, request)) EndCwdSync();
+            request.Cancellation.Dispose();
+        }
     }
+
+    private bool IsCurrentCwdSyncContext(CwdSyncRequest request) =>
+        ReferenceEquals(_cwdSyncRequest, request)
+        && ReferenceEquals(_activeGrid, request.Grid)
+        && ReferenceEquals(ActiveTab(PaneOf(request.Grid)), request.Tab)
+        && ReferenceEquals(_terminalPty, request.Pty)
+        && ReferenceEquals(_terminalSession, request.Session)
+        && request.Pty.IsRunning;
+
+    private bool IsCurrentCwdSync(CwdSyncRequest request) => IsCurrentCwdSyncContext(request)
+        && IsCurrentNavigation(PaneOf(request.Grid), request.NavigationGeneration);
 
     /// <summary>
     /// When a wtmux/tmux process is running inside this pane's shell, reads its
     /// current pane path via <c>wtmux display-message -p '#{pane_current_path}'</c>
-    /// (run as a child process, not typed into the terminal). Returns false when no
-    /// multiplexer is detected in this pane or the query yields no usable path.
+    /// (run as a child process, not typed into the terminal). Returns no path when
+    /// no multiplexer is detected in this pane or the query yields no usable path.
     /// </summary>
-    private bool TryGetMultiplexerCwd(out string path)
+    private static (string? Path, string? FailedSession) GetMultiplexerCwd(int shellPid, CancellationToken token)
     {
-        path = "";
-        var shellPid = _terminalPty?.ProcessId ?? 0;
+        token.ThrowIfCancellationRequested();
         if (shellPid == 0)
         {
-            return false;
+            return (null, null);
         }
 
         // Detect whether wtmux is actually running IN THIS PANE: a wtmux process
@@ -812,17 +869,18 @@ public partial class MainWindow
         GetShellProcessTree(shellPid, out var descendants, out var hasWtmux);
         if (!hasWtmux)
         {
-            return false;
+            return (null, null);
         }
 
         // Enumerate clients. A bare `display-message` has no "current client" when
         // run from outside the session, so the session is resolved explicitly:
         // match the client PID to this pane's shell subtree, falling back to the
         // sole session (safe now that wtmux is confirmed present in this pane).
+        token.ThrowIfCancellationRequested();
         var clients = RunWtmux("list-clients", "-F", "#{client_pid}\t#{session_id}");
         if (string.IsNullOrWhiteSpace(clients))
         {
-            return false;
+            return (null, null);
         }
 
         var sessions = new HashSet<string>();
@@ -848,21 +906,21 @@ public partial class MainWindow
         session ??= sessions.Count == 1 ? sessions.First() : null;
         if (session is null)
         {
-            return false;
+            return (null, null);
         }
 
+        token.ThrowIfCancellationRequested();
         var result = RunWtmux("display-message", "-p", "-t", session, "#{pane_current_path}");
         if (string.IsNullOrWhiteSpace(result))
         {
-            SetStatus(Loc.F("wtmux query failed (session {0})", session));
-            return false;
+            return (null, session);
         }
-        path = result.Trim();
-        return path.Length > 0;
+        return (result.Trim(), null);
     }
 
-    private async Task<bool> NavigateSyncedCwdAsync(string candidate)
+    private async Task<bool> NavigateSyncedCwdAsync(CwdSyncRequest request, string candidate)
     {
+        if (!IsCurrentCwdSync(request)) return false;
         candidate = candidate.Trim().Trim('"');
         if (candidate.Length == 0 || ArchivePath.Contains(candidate))
         {
@@ -871,7 +929,9 @@ public partial class MainWindow
         try
         {
             var full = Path.GetFullPath(candidate);
-            return await NavigateAsync(_activeGrid, full, true, reloadSamePath: false);
+            request.NavigationStarted = true;
+            return await NavigateAsync(request.Grid, full, true, reloadSamePath: false,
+                isStillCurrent: () => IsCurrentCwdSyncContext(request));
         }
         catch
         {
@@ -1035,11 +1095,11 @@ public partial class MainWindow
     /// that is itself a shell (so `cmd` typed inside PowerShell is detected as cmd).
     /// Falls back to the launch-time shell kind when nothing deeper is found.
     /// </summary>
-    private TerminalShellKind DetectActiveShellKind(int shellPid)
+    private static TerminalShellKind DetectActiveShellKind(int shellPid, TerminalShellKind launchKind)
     {
         if (shellPid == 0)
         {
-            return _terminalShellKind;
+            return launchKind;
         }
 
         var children = new Dictionary<int, List<int>>();
@@ -1048,14 +1108,14 @@ public partial class MainWindow
         var snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1))
         {
-            return _terminalShellKind;
+            return launchKind;
         }
         try
         {
             var entry = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32>() };
             if (!Process32First(snapshot, ref entry))
             {
-                return _terminalShellKind;
+                return launchKind;
             }
             do
             {
@@ -1076,7 +1136,7 @@ public partial class MainWindow
             CloseHandle(snapshot);
         }
 
-        var best = _terminalShellKind;
+        var best = launchKind;
         var bestDepth = -1;
         var queue = new Queue<(int Pid, int Depth)>();
         var seen = new HashSet<int> { shellPid };
@@ -1140,28 +1200,29 @@ public partial class MainWindow
         return TerminalShellKind.PowerShell; // default shell is PowerShell
     }
 
-    private void BeginCwdSync()
-    {
-        _cwdSyncPending = true;
-        _cwdSyncBytes.Clear();
-        if (_cwdSyncTimer is null)
-        {
-            _cwdSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _cwdSyncTimer.Tick += (_, _) => EndCwdSync();
-        }
-        _cwdSyncTimer.Stop();
-        _cwdSyncTimer.Start();
-    }
-
     private void EndCwdSync()
     {
+        var request = _cwdSyncRequest;
+        _cwdSyncRequest = null;
         _cwdSyncPending = false;
         _cwdSyncBytes.Clear();
-        _cwdSyncTimer?.Stop();
+        request?.Cancellation.Cancel();
+        request?.Response.TrySetResult(null);
+    }
+
+    private void CancelCwdSyncForNavigation(Pane pane)
+    {
+        if (_cwdSyncRequest is { NavigationStarted: false } request && PaneOf(request.Grid) == pane)
+            EndCwdSync();
     }
 
     private void TryParseCwdSync(byte[] data)
     {
+        if (_cwdSyncRequest is not { } request || !IsCurrentCwdSync(request))
+        {
+            EndCwdSync();
+            return;
+        }
         _cwdSyncBytes.AddRange(data);
         if (_cwdSyncBytes.Count > 262144)
         {
@@ -1169,49 +1230,16 @@ public partial class MainWindow
             return;
         }
 
-        var text = Encoding.UTF8.GetString(CollectionsMarshal.AsSpan(_cwdSyncBytes));
-        var idx = 0;
-        while ((idx = text.IndexOf(CwdMarker, idx, StringComparison.Ordinal)) >= 0)
+        var candidate = request.Marker.Extract(CollectionsMarshal.AsSpan(_cwdSyncBytes));
+        if (candidate is not null)
         {
-            var start = idx + CwdMarker.Length;
-            var end = text.IndexOf(CwdMarkerEnd, start, StringComparison.Ordinal);
-            if (end < 0)
-            {
-                break; // the closing marker hasn't arrived yet
-            }
-
-            // Strip ANSI/cursor sequences and any CR/LF a line-wrap may have
-            // injected between the markers; a path contains neither.
-            var candidate = StripAnsi(text[start..end])
-                .Replace("\r", "").Replace("\n", "").Trim().Trim('"');
-            if (candidate.Length > 0 && !ArchivePath.Contains(candidate))
-            {
-                try
-                {
-                    if (Directory.Exists(candidate))
-                    {
-                        var full = Path.GetFullPath(candidate);
-                        EndCwdSync();
-                        if (!string.Equals(GetCurrentPath(_activeGrid), full, StringComparison.OrdinalIgnoreCase))
-                        {
-                            Navigate(_activeGrid, full, true);
-                        }
-                        return;
-                    }
-                }
-                catch
-                {
-                    // ignore and keep scanning
-                }
-            }
-            idx = end + CwdMarkerEnd.Length;
+            // Keep the request identity until NavigateAsync finishes validating
+            // the path, but stop collecting terminal output for this query.
+            _cwdSyncPending = false;
+            _cwdSyncBytes.Clear();
+            request.Response.TrySetResult(candidate);
         }
     }
-
-    private static string StripAnsi(string s) =>
-        s.IndexOf('\x1b') < 0
-            ? s
-            : System.Text.RegularExpressions.Regex.Replace(s, "\x1b\\[[0-9;?]*[ -/]*[@-~]", "");
 
     private void OnTerminalExited()
     {
@@ -1363,6 +1391,7 @@ public partial class MainWindow
     private void SendTerminalControl(byte controlByte)
     {
         _terminalDropGeneration++;
+        EndCwdSync();
         _terminalPty?.WriteBytes([controlByte]);
         Terminal.Focus();
         PostToTerminal(new { type = "focus" });
@@ -1434,6 +1463,7 @@ public partial class MainWindow
                 var shell = _terminalDropShell
                     ?? throw new ArgumentException("Path drops require PowerShell, cmd, Bash, or WSL with an explicit distribution configured directly.");
                 var text = string.Join(" ", paths.Select(path => ShellPath.Literal(path, shell))) + " ";
+                EndCwdSync();
                 pty.Write(text);
                 e.Effects = DragDropEffects.Copy;
                 Terminal.Focus();
@@ -1473,6 +1503,7 @@ public partial class MainWindow
                 SetStatus(Loc.T("Terminal path drop canceled because the terminal changed."));
                 return;
             }
+            EndCwdSync();
             pty.Write(text);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
@@ -1536,6 +1567,7 @@ public partial class MainWindow
         // cleared on the next user-driven open (ToggleTerminalPane) or when the
         // user clicks the Shell tab.
         _terminalDropGeneration++;
+        EndCwdSync();
         PostToTerminal(new { type = "activate", target = "output", focus = _terminalPaneOpen && IsFocusInTerminal() });
 
         // Header line so successive runs are distinguishable in the Output tab.

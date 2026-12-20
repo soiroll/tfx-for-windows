@@ -120,7 +120,6 @@ public partial class MainWindow
             var query = SearchBox.Text.Trim();
             if (string.IsNullOrEmpty(query))
             {
-                CancelSubfolderSearch();
                 Reload(LeftGrid);
                 Reload(RightGrid);
             }
@@ -172,6 +171,7 @@ public partial class MainWindow
         CancelSubfolderSearch();
         if (restoreOtherPane)
         {
+            ClearListing(previousPane);
             Reload(GridOf(previousPane));
         }
 
@@ -717,8 +717,6 @@ public partial class MainWindow
     private void LeaveSubfolderSearch()
     {
         var pane = _subfolderSearchPane;
-        SearchBox.Text = "";
-        CancelSubfolderSearch();
         Reload(GridOf(pane));
     }
 

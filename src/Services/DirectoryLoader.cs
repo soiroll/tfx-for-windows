@@ -35,39 +35,31 @@ internal static class DirectoryLoader
         // metadata) that dominate load time on large folders and SMB shares.
         var directories = new List<DirectoryInfo>();
         var files = new List<FileInfo>();
-        try
+        var enumerationOptions = new EnumerationOptions
         {
-            var enumerationOptions = new EnumerationOptions
+            // A failed directory enumeration must reach the caller. Treating
+            // it as an empty listing would hide the error and remove rows on
+            // auto-refresh even though the files may still exist.
+            IgnoreInaccessible = false,
+            AttributesToSkip = FileAttributes.None,
+        };
+        foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", enumerationOptions))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!options.ShowHidden && FsHelpers.IsHidden(entry))
             {
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.None,
-            };
-            foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos("*", enumerationOptions))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!options.ShowHidden && FsHelpers.IsHidden(entry))
-                {
-                    hiddenCount++;
-                    continue;
-                }
-
-                if (entry is DirectoryInfo directory)
-                {
-                    directories.Add(directory);
-                }
-                else if (entry is FileInfo file)
-                {
-                    files.Add(file);
-                }
+                hiddenCount++;
+                continue;
             }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // Unreadable / vanished folder: show what we have (usually just "..").
+
+            if (entry is DirectoryInfo directory)
+            {
+                directories.Add(directory);
+            }
+            else if (entry is FileInfo file)
+            {
+                files.Add(file);
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();

@@ -113,6 +113,7 @@ public partial class MainWindow
 
         if (!string.Equals(previousPath, active.Path, StringComparison.OrdinalIgnoreCase))
         {
+            ClearListing(pane);
             Reload(GridOf(pane), active.SelectedName ?? "..");
         }
 
@@ -131,13 +132,37 @@ public partial class MainWindow
         OpenNewTab(pane, PathOf(pane));
     }
 
-    private void OpenNewTab(Pane pane, string path)
+    private async void OpenNewTab(Pane pane, string path)
     {
+        // Duplicating the current tab preserves a previously committed path.
+        // A different folder from the context menu must validate before any
+        // tab or history is changed.
+        if (!string.Equals(PathOf(pane), path, StringComparison.OrdinalIgnoreCase))
+        {
+            using var validation = new CancellationTokenSource();
+            var generation = BeginNavigationValidation(pane, validation);
+            var previous = ActiveTab(pane);
+            bool IsCurrent() => !validation.IsCancellationRequested && IsCurrentNavigation(pane, generation)
+                && ReferenceEquals(previous, ActiveTab(pane));
+            bool valid;
+            try
+            {
+                valid = await ValidateNavigationDestinationsAsync(validation.Token, IsCurrent, path);
+            }
+            finally
+            {
+                FinishNavigationValidation(pane, generation);
+            }
+            if (!valid || !IsCurrent())
+            {
+                return;
+            }
+        }
+
         RememberActiveTabSelection(pane);
         var tabs = TabsOf(pane);
         var insertAt = ActiveTabIndexOf(pane) + 1;
         tabs.Insert(insertAt, new PaneTab(path));
-        SetActiveTabIndex(pane, insertAt);
         ActivateTab(pane, insertAt);
     }
 
@@ -166,11 +191,15 @@ public partial class MainWindow
             return;
         }
 
+        var activeIndex = ActiveTabIndexOf(pane);
         tabs.RemoveAt(index);
-        var newActive = Math.Clamp(ActiveTabIndexOf(pane) > index
-            ? ActiveTabIndexOf(pane) - 1
-            : ActiveTabIndexOf(pane), 0, tabs.Count - 1);
-        SetActiveTabIndex(pane, newActive);
+        var newActive = Math.Clamp(activeIndex > index ? activeIndex - 1 : activeIndex, 0, tabs.Count - 1);
+        if (index != activeIndex)
+        {
+            SetActiveTabIndex(pane, newActive);
+            RebuildTabStrip(pane);
+            return;
+        }
         ActivateTab(pane, newActive);
     }
 
@@ -189,7 +218,7 @@ public partial class MainWindow
             return;
         }
         var next = (ActiveTabIndexOf(pane) + direction + tabs.Count) % tabs.Count;
-        SetActiveTabIndex(pane, next);
+        RememberActiveTabSelection(pane);
         ActivateTab(pane, next);
     }
 
@@ -208,10 +237,16 @@ public partial class MainWindow
 
         // The listing is about to show another tab's folder.
         InvalidateNavigation(pane);
-        CloseQuickPreview();
+        if (pane == ActivePane)
+        {
+            ResetTypeAhead();
+            CloseQuickPreview();
+        }
         SetActiveTabIndex(pane, index);
         var tab = tabs[index];
         SetPathOf(pane, tab.Path);
+        SetPendingRename(pane, false);
+        ClearListing(pane);
 
         var grid = GridOf(pane);
         Reload(grid, tab.SelectedName ?? "..");
@@ -219,6 +254,8 @@ public partial class MainWindow
         if (pane == ActivePane)
         {
             QueueFolderTreeSyncToActivePane();
+            SyncPinnedSelectionToActivePane();
+            SyncDiskSelectionToActivePane();
         }
         UpdateWatcherForPane(pane);
         RefreshGitStatusForPane(pane);
@@ -233,9 +270,13 @@ public partial class MainWindow
     private void RememberActiveTabSelection(Pane pane)
     {
         var grid = GridOf(pane);
-        if (grid.SelectedItem is FileItem item && !item.IsParent)
+        if (grid.SelectedItem is FileItem item)
         {
             ActiveTab(pane).SelectedName = item.Name;
+        }
+        else if (!IsListingLoading(pane))
+        {
+            ActiveTab(pane).SelectedName = null;
         }
     }
 

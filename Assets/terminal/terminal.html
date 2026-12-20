@@ -225,8 +225,8 @@
     // The bundled xterm's CoreService fires onUserInput immediately before
     // onData for keyboard, mouse and paste input. Automatic focus reports
     // also use onData, but must not cancel a pending WSL path drop when it
-    // focuses the shell. Fall back to treating all data as input if the
-    // internal event is unavailable in a different xterm version.
+    // focuses the shell. Other automatic replies must not cancel a cwd sync.
+    // Fall back to treating all data as input if the internal event is unavailable.
     var coreService = terms.shell._core && terms.shell._core.coreService;
     var canIdentifyUserInput = coreService && typeof coreService.onUserInput === "function";
     var userInput = false;
@@ -234,10 +234,12 @@
       coreService.onUserInput(function () { userInput = true; });
     }
     terms.shell.onData(function (data) {
-      var focusReport = canIdentifyUserInput && !userInput &&
-        (data === "\x1b[I" || data === "\x1b[O");
+      var automatic = canIdentifyUserInput && !userInput;
+      var focusReport = automatic && (data === "\x1b[I" || data === "\x1b[O");
       userInput = false;
-      post({ type: focusReport ? "focusReport" : "input", dataB64: bytesToB64(data) });
+      var message = { type: focusReport ? "focusReport" : "input", dataB64: bytesToB64(data) };
+      if (automatic && !focusReport) { message.userInput = false; }
+      post(message);
     });
     terms.shell.onResize(function (size) {
       post({ type: "resize", cols: size.cols, rows: size.rows });

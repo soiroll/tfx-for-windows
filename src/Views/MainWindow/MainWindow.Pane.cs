@@ -50,6 +50,13 @@ public partial class MainWindow
     {
         var paneChanged = _activeGrid != grid;
         _activeGrid = grid;
+        if (paneChanged)
+        {
+            EndCwdSync();
+            ResetTypeAhead();
+            _listingAnchorIndex = -1;
+            _listingLeadIndex = -1;
+        }
         var focusBrush = (Brush)FindResource("TfxFocusBorder");
         var defaultBrush = (Brush)FindResource("TfxBorder");
 
@@ -185,19 +192,31 @@ public partial class MainWindow
             return;
         }
 
-        var leftGeneration = InvalidateNavigation(Pane.Left);
-        var rightGeneration = InvalidateNavigation(Pane.Right);
-        var (leftValid, rightValid) = await Task.Run(() =>
-            (IsNavigablePath(oldLeftPath), IsNavigablePath(oldRightPath)));
-        if (!IsCurrentNavigation(Pane.Left, leftGeneration)
-            || !IsCurrentNavigation(Pane.Right, rightGeneration)
-            || RightPaneColumn.Width.Value <= 0)
+        // Both panes share cancellation. A superseding request to either pane
+        // invalidates the entire swap, including any queued validation work.
+        using var validation = new CancellationTokenSource();
+        var leftGeneration = BeginNavigationValidation(Pane.Left, validation);
+        var rightGeneration = BeginNavigationValidation(Pane.Right, validation);
+        var leftTab = ActiveTab(Pane.Left);
+        var rightTab = ActiveTab(Pane.Right);
+        bool IsCurrent() => !validation.IsCancellationRequested
+            && IsCurrentNavigation(Pane.Left, leftGeneration)
+            && IsCurrentNavigation(Pane.Right, rightGeneration)
+            && ReferenceEquals(leftTab, ActiveTab(Pane.Left))
+            && ReferenceEquals(rightTab, ActiveTab(Pane.Right))
+            && RightPaneColumn.Width.Value > 0;
+        bool valid;
+        try
         {
-            return;
+            valid = await ValidateNavigationDestinationsAsync(validation.Token, IsCurrent, oldLeftPath, oldRightPath);
         }
-        if (!leftValid || !rightValid)
+        finally
         {
-            SetStatus(Loc.F("Folder not found: {0}", leftValid ? oldRightPath : oldLeftPath));
+            FinishNavigationValidation(Pane.Left, leftGeneration);
+            FinishNavigationValidation(Pane.Right, rightGeneration);
+        }
+        if (!valid || !IsCurrent())
+        {
             return;
         }
 
