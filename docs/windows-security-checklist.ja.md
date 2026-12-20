@@ -1,6 +1,6 @@
 # Windows 版 tfx セキュリティチェックリスト
 
-対象は [soiroll/tfx-for-windows](https://github.com/soiroll/tfx-for-windows)。[macOS 版の監査記録](../SECURITY_AUDIT_HANDOFF.md)から共通項目を抽出し、Windows 固有のパスや権限を加えた。以下は確認項目であり、末尾の「2026-12-19 再監査結果」に今回のコード確認、修正と検証状況を記録した。
+対象は [soiroll/tfx-for-windows](https://github.com/soiroll/tfx-for-windows)。[macOS 版の監査記録](archive/SECURITY_AUDIT_HANDOFF.md)から共通項目を抽出し、Windows 固有のパスや権限を加えた。以下は確認項目であり、末尾の「2026-12-19 再監査結果」に今回のコード確認、修正と検証状況を記録した。
 
 ## 監査の準備
 
@@ -81,7 +81,7 @@
 
 ## 監査記録から引き継ぐ残存リスクと未検証事項
 
-[macOS 版の監査記録](../SECURITY_AUDIT_HANDOFF.md)で確認した制約を Windows 版にも適用できるか、個別に検証する。以下は Windows 版で確認済みの不具合ではない。
+[macOS 版の監査記録](archive/SECURITY_AUDIT_HANDOFF.md)で確認した制約を Windows 版にも適用できるか、個別に検証する。以下は Windows 版で確認済みの不具合ではない。
 
 - OS のファイル操作は、検査と操作を別々に行う限り完全に不可分にはできない。同一ユーザー権限の別プロセスが確認直後にファイル、ディレクトリ、Git 設定を書き換える競合を評価する。Windows のファイルハンドル、再解析ポイント、共有モード、排他的 rename の保証範囲を確認し、状態が変わった場合は原本を削除しない。
 - 別ボリューム・ネットワーク共有・リムーバブル媒体で、ACL、所有者、代替データストリーム、`Zone.Identifier`、属性、時刻をどこまで保持できるか未確認。保持や原本との一致を確認できない条件では移動完了としない。障害や強制終了後の復旧方法も記録する。
@@ -180,3 +180,7 @@ NuGet の [Markdig 0.37.0](https://www.nuget.org/packages/Markdig/0.37.0)、[Web
 依存の再取得、公開、インストーラー作成、攻撃ヘルパーの実行、実際の PortableGit の起動、Windows UI と本番用永続承認ストレージの実機受け入れ試験は行っていない。
 
 2026-12-19 の追加検証では、利用者が指定した既存の PortableGit を `TFX_TEST_GIT_EXECUTABLE` に設定し、テスト専用のローカルリポジトリに対して `ReadAsync_ReportsUntrackedFileAndBranchWithConfiguredGit` を Windows で実行した。承認指紋の取得、承認済みの Git プロセスの起動、ブランチ名と未追跡ファイルの取得に成功した。Windows UI の右クリックメニューと本番用承認ストレージの受け入れ試験は引き続き未実施である。
+
+### 2026-12-20 追記
+
+コミット `024be44` でユーザーコマンドの承認制御が追加された。`CommandApproval.cs` と `MainWindow.CommandApproval.cs` に承認指紋、変更時の再承認、承認の保存・取消処理が存在することを静的に確認した。上表のユーザーコマンド承認に関する指摘は実装対応済み。値置換境界、各シェルの解析規則、Windows UI での受け入れ試験は引き続き確認対象とする。今回の追記ではテストを実行していない。
