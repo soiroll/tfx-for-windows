@@ -27,6 +27,7 @@ public sealed class AppConfig
     public double? FontFolderTreeSize { get; private set; }
     public Dictionary<string, Color> Colors { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, double> Opacity { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public double PaneBorderThickness { get; private set; } = 2;
     public Dictionary<string, AppShortcut> Shortcuts { get; } = new(StringComparer.OrdinalIgnoreCase);
     public TerminalConfig Terminal { get; } = new();
     public Dictionary<string, string> OpenWith { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -170,6 +171,16 @@ public sealed class AppConfig
                     else
                     {
                         config.AddError($"Invalid opacity for {key}: {value}");
+                    }
+                    break;
+                case "layout" when key.Equals("paneBorderThickness", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseDouble(value, out var thickness) && thickness is >= 1 and <= 8)
+                    {
+                        config.PaneBorderThickness = thickness;
+                    }
+                    else
+                    {
+                        config.AddError($"Invalid pane border thickness (expected 1–8): {value}");
                     }
                     break;
                 case "shortcuts":
@@ -833,6 +844,9 @@ public sealed class AppConfig
         # terminalSize = 12
         # folderTree = "monospace"
         # folderTreeSize = 12
+
+        [layout]
+        paneBorderThickness = 2  # width in device-independent pixels (1–8)
 
         # Windows-native shortcuts.
         [shortcuts]

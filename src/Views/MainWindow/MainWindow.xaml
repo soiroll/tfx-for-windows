@@ -27,6 +27,22 @@
         <Style x:Key="FileGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
             <Setter Property="CanUserResizeColumns" Value="True" />
             <Setter Property="MinColumnWidth" Value="12" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style x:Key="PaneSplitter" TargetType="GridSplitter">
+            <Setter Property="Background" Value="{DynamicResource TfxHitSurface}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="SizeWE" />
+            <Setter Property="ResizeDirection" Value="Columns" />
+            <Setter Property="ResizeBehavior" Value="PreviousAndNext" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Border Background="{TemplateBinding Background}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="ListingCellText" TargetType="TextBlock">
             <Setter Property="Margin" Value="0,0,12,0" />
@@ -242,20 +258,20 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" MinHeight="120" />
-                <RowDefinition x:Name="TerminalSplitterRow" Height="Auto" />
+                <RowDefinition Height="0" />
                 <RowDefinition x:Name="TerminalRow" Height="0" MinHeight="0" />
             </Grid.RowDefinitions>
 
         <Grid Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarColumn" Width="260" MinWidth="180" />
-                <ColumnDefinition x:Name="SidebarSplitterColumn" Width="5" />
+                <ColumnDefinition x:Name="SidebarSplitterColumn" Width="2" />
                 <ColumnDefinition x:Name="MainPaneColumn" Width="*" MinWidth="240" />
-                <ColumnDefinition x:Name="PreviewSplitterColumn" Width="5" />
+                <ColumnDefinition x:Name="PreviewSplitterColumn" Width="2" />
                 <ColumnDefinition x:Name="PreviewColumn" Width="320" MinWidth="240" />
             </Grid.ColumnDefinitions>
 
-            <Border x:Name="SidebarBorder" Grid.Column="0" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="0,0,1,0">
+            <Border x:Name="SidebarBorder" Grid.Column="0" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="10,10,10,4" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="PinnedHeader_Click">
                         <TextBlock x:Name="PinnedChevron" DockPanel.Dock="Right" Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource TfxMuted}" VerticalAlignment="Center" />
@@ -310,16 +326,14 @@
                 </DockPanel>
             </Border>
 
-            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="5" Background="Transparent" HorizontalAlignment="Stretch" />
-
             <Grid Grid.Column="2">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="LeftPaneColumn" Width="*" />
-                    <ColumnDefinition x:Name="PaneSplitterColumn" Width="5" />
+                    <ColumnDefinition x:Name="PaneSplitterColumn" Width="2" />
                     <ColumnDefinition x:Name="RightPaneColumn" Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border x:Name="LeftPaneBorder" Grid.Column="0" Background="{DynamicResource TfxPanelActive}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="1" Padding="1" Margin="8">
+                <Border x:Name="LeftPaneBorder" Grid.Column="0" Background="{DynamicResource TfxPanelActive}" BorderBrush="{DynamicResource TfxFocusBorder}" BorderThickness="0,2,0,2" SnapsToDevicePixels="True">
                     <DockPanel>
                         <ItemsControl x:Name="LeftTabStrip" DockPanel.Dock="Top" Margin="6,4,6,0" Visibility="Collapsed">
                             <ItemsControl.ItemsPanel>
@@ -413,9 +427,7 @@
                     </DockPanel>
                 </Border>
 
-                <GridSplitter Grid.Column="1" Width="5" Background="Transparent" HorizontalAlignment="Stretch" />
-
-                <Border x:Name="RightPaneBorder" Grid.Column="2" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="1" Padding="1" Margin="8">
+                <Border x:Name="RightPaneBorder" Grid.Column="2" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="0,2,0,2" SnapsToDevicePixels="True">
                     <DockPanel>
                         <ItemsControl x:Name="RightTabStrip" DockPanel.Dock="Top" Margin="6,4,6,0" Visibility="Collapsed">
                             <ItemsControl.ItemsPanel>
@@ -509,6 +521,9 @@
                     </DockPanel>
                 </Border>
 
+                <Border x:Name="PaneDivider" Grid.Column="1" Background="{DynamicResource TfxFocusBorder}" SnapsToDevicePixels="True" />
+                <GridSplitter x:Name="FilePaneSplitter" Grid.Column="1" Style="{StaticResource PaneSplitter}" />
+
                 <!-- yazi-style quick preview (Space): laid over the file panes.
                      See MainWindow.QuickPreview.cs. -->
                 <Border x:Name="QuickPreviewOverlay" Grid.Column="0" Grid.ColumnSpan="3" Margin="8" Visibility="Collapsed"
@@ -534,9 +549,7 @@
                 </Border>
             </Grid>
 
-            <GridSplitter Grid.Column="3" Width="5" Background="Transparent" HorizontalAlignment="Stretch" />
-
-            <Border x:Name="PreviewHost" Grid.Column="4" Margin="0,8,8,8" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="1">
+            <Border x:Name="PreviewHost" Grid.Column="4" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="0,2,2,2" SnapsToDevicePixels="True">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="10,8,8,4">
                         <ToggleButton x:Name="RenderedToggle" DockPanel.Dock="Left" Style="{StaticResource ToolbarToggleButton}" Click="RenderedToggle_Click" Content="&#xE7B3;" Visibility="Collapsed" />
@@ -565,15 +578,14 @@
                     </Grid>
                 </DockPanel>
             </Border>
+            <Border x:Name="SidebarDivider" Grid.Column="1" Background="{DynamicResource TfxBorder}" SnapsToDevicePixels="True" />
+            <Border x:Name="PreviewDivider" Grid.Column="3" Background="{DynamicResource TfxBorder}" SnapsToDevicePixels="True" />
+            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Style="{StaticResource PaneSplitter}" />
+            <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" Style="{StaticResource PaneSplitter}" />
         </Grid>
 
-        <GridSplitter x:Name="TerminalSplitter" Grid.Row="1" Height="6" HorizontalAlignment="Stretch"
-                      VerticalAlignment="Stretch" Background="Transparent"
-                      Cursor="SizeNS" ResizeBehavior="PreviousAndNext" ResizeDirection="Rows"
-                      Visibility="Collapsed" />
-
         <Border x:Name="TerminalHost" Grid.Row="2" Visibility="Collapsed"
-                Background="{DynamicResource TfxInput}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="0,1,0,0">
+                Background="{DynamicResource TfxInput}">
             <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Background="{DynamicResource TfxChrome}" LastChildFill="True">
                     <Button x:Name="TerminalCloseButton" DockPanel.Dock="Right" Style="{StaticResource ToolbarButton}"
@@ -625,6 +637,9 @@
                 </Grid>
             </DockPanel>
         </Border>
+        <GridSplitter x:Name="TerminalSplitter" Grid.Row="1" Style="{StaticResource PaneSplitter}"
+                      HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                      Cursor="SizeNS" ResizeDirection="Rows" Visibility="Collapsed" />
         </Grid>
     </DockPanel>
 

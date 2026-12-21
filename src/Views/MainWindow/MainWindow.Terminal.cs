@@ -204,6 +204,7 @@ public partial class MainWindow
             // The session is torn down only when the shell itself exits (the user
             // types `exit`), handled in OnTerminalExited.
         }
+        UpdatePaneLayout();
         TerminalPaneButton.IsChecked = visible;
     }
 

@@ -159,6 +159,7 @@ tfx -2 -P -t ~/Downloads
 - `[font]`: UI / 等幅フォントとサイズ。ペイン別（`fileList` / `preview` / `terminal` / `folderTree`、各 `*Size`）に上書き可能で、未指定は `mono` にフォールバック。
 - `[colors]`: ダーク / ライトテーマ、選択色、入力欄、スクロールバー、Markdown preview CSS など。
 - `[opacity]`: 透過ウィンドウ面と非アクティブペインの透明度。
+- `[layout]`: `paneBorderThickness` でペインの枠線と共有境界線の太さを指定（既定値 `2`）。
 - `[startup]`: 起動時の single / split、preview pane・ターミナルペイン・フォルダーツリーの表示 / 非表示 / 復元、`leftFolders` / `rightFolders` による明示的な起動時タブ。
 - `[terminal]`: 外部ターミナル。未設定でもアクティブペインのフォルダーで開きます。
 - `[openWith]`: 拡張子ごとの起動アプリ。

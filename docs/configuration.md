@@ -31,7 +31,7 @@ The title-bar gear button opens the settings menu (**Edit config file...** / **E
 2. The OS association for `.toml` files
 3. Notepad
 
-tfx watches `config.toml` and re-applies it as soon as the file is saved — no restart needed. Shortcuts (including toolbar tooltips), `[colors]` / `[opacity]`, `[font]`, `[openWith]`, `[[commands]]`, and the built-in terminal's colors / font restyle immediately. Configuration errors (at startup or after a reload) are listed in a dialog and in the status bar, each prefixed with its `config.toml` line number (e.g. `line 12: Invalid color for ...`); the app keeps running, with invalid values falling back to their previous / default settings.
+tfx watches `config.toml` and re-applies it as soon as the file is saved — no restart needed. Shortcuts (including toolbar tooltips), `[colors]` / `[opacity]`, `[font]`, `[layout]`, `[openWith]`, `[[commands]]`, and the built-in terminal's colors / font restyle immediately. Configuration errors (at startup or after a reload) are listed in a dialog and in the status bar, each prefixed with its `config.toml` line number (e.g. `line 12: Invalid color for ...`); the app keeps running, with invalid values falling back to their previous / default settings.
 
 Not applied live:
 
@@ -46,6 +46,7 @@ Not applied live:
 - `[font]`
 - `[colors]`
 - `[opacity]`
+- `[layout]`
 - `[startup]`
 - `[shortcuts]`
 - `[terminal]`
@@ -57,7 +58,7 @@ The loader intentionally accepts a small TOML subset:
 - Assignments with `key = value`
 - Double-quoted strings
 - Arrays of double-quoted strings for startup folder/tab lists such as `leftFolders` and `rightFolders`
-- Numeric font sizes and opacity values
+- Numeric font sizes, opacity values, and pane border thickness
 - Quoted `#RRGGBB` colors
 - `#` comments outside quoted strings
 
@@ -74,6 +75,9 @@ version = 1
 ui = "system"
 mono = "monospace"
 size = 13
+
+[layout]
+paneBorderThickness = 2
 
 [shortcuts]
 reload = "f5"
@@ -226,6 +230,15 @@ disabledItem = 0.45
 The Space quick preview panel, which covers the file list, is always fully opaque regardless of `background`, so the list underneath does not bleed through.
 
 When `background = 0.0`, tfx keeps a nearly invisible hit-test surface for the custom title/drag area and right-edge resize handle, so the window can still be moved and resized.
+
+### `[layout]`
+
+```toml
+[layout]
+paneBorderThickness = 2
+```
+
+`paneBorderThickness` sets the width of the pane outlines and shared dividers in device-independent pixels. Accepts numbers from `1` through `8`, defaulting to `2`. The active file pane uses the focus border color from `[colors]` (`paneBorderKeyboardTarget` or `paneBorderActive`). Each shared boundary is a single line, with a drag target at least 8 device-independent pixels wide. Changes apply when the file is saved.
 
 ### `[startup]`
 

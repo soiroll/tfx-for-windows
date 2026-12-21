@@ -58,17 +58,9 @@ public partial class MainWindow
             _listingAnchorIndex = -1;
             _listingLeadIndex = -1;
         }
-        var focusBrush = (Brush)FindResource("TfxFocusBorder");
-        var defaultBrush = (Brush)FindResource("TfxBorder");
-
         LeftPaneBorder.Background = grid == LeftGrid ? _activeBrush : _inactiveBrush;
         RightPaneBorder.Background = grid == RightGrid ? _activeBrush : _inactiveBrush;
-        LeftPaneBorder.BorderBrush = grid == LeftGrid ? focusBrush : defaultBrush;
-        RightPaneBorder.BorderBrush = grid == RightGrid ? focusBrush : defaultBrush;
-        // Border + Padding always total 2px so the content does not shift
-        // by 1px when the highlight line appears on the active pane.
-        SetPaneBorderThickness(LeftPaneBorder, grid == LeftGrid);
-        SetPaneBorderThickness(RightPaneBorder, grid == RightGrid);
+        UpdatePaneLayout();
         if (paneChanged && IsQuickPreviewOpen)
         {
             // The panel shows the previous pane's item; commands now target the
@@ -87,10 +79,64 @@ public partial class MainWindow
         }
     }
 
-    private static void SetPaneBorderThickness(Border border, bool active)
+    private void UpdatePaneLayout()
     {
-        border.BorderThickness = new Thickness(active ? 2 : 1);
-        border.Padding = new Thickness(active ? 0 : 1);
+        var thickness = _config.PaneBorderThickness;
+        var sidebarVisible = SidebarBorder.Visibility == Visibility.Visible;
+        var splitVisible = RightPaneBorder.Visibility == Visibility.Visible;
+        var previewVisible = PreviewHost.Visibility == Visibility.Visible;
+        var terminalVisible = TerminalHost.Visibility == Visibility.Visible;
+
+        var focusBrush = (Brush)FindResource("TfxFocusBorder");
+        var defaultBrush = (Brush)FindResource("TfxBorder");
+        var leftActive = _activeGrid == LeftGrid;
+        var rightmostActive = splitVisible ? !leftActive : leftActive;
+
+        // Each interior vertical edge belongs to a single divider. Its color
+        // follows the adjoining active file pane, completing that pane's frame.
+        LeftPaneBorder.BorderBrush = leftActive ? focusBrush : defaultBrush;
+        RightPaneBorder.BorderBrush = leftActive ? defaultBrush : focusBrush;
+        SidebarDivider.Background = leftActive ? focusBrush : defaultBrush;
+        PaneDivider.Background = focusBrush;
+        PreviewDivider.Background = rightmostActive ? focusBrush : defaultBrush;
+
+        LeftPaneBorder.BorderThickness = new Thickness(sidebarVisible ? 0 : thickness, thickness,
+            splitVisible || previewVisible ? 0 : thickness, thickness);
+        RightPaneBorder.BorderThickness = new Thickness(0, thickness, previewVisible ? 0 : thickness, thickness);
+        SidebarBorder.BorderThickness = new Thickness(0, 0, 0, terminalVisible ? thickness : 0);
+        PreviewHost.BorderThickness = new Thickness(0, thickness, thickness, thickness);
+
+        // Leave only the visible line in the layout. The transparent splitters
+        // extend over the adjacent pane edges, preserving a wider drag target.
+        var previousOuterWidth = SidebarSplitterColumn.Width.Value + PreviewSplitterColumn.Width.Value;
+        SetVerticalDivider(SidebarSplitterColumn, SidebarSplitter, sidebarVisible, thickness);
+        SetVerticalDivider(PaneSplitterColumn, FilePaneSplitter, splitVisible, thickness);
+        SetVerticalDivider(PreviewSplitterColumn, PreviewSplitter, previewVisible, thickness, extendLeft: true);
+        if (SidebarSplitterColumn.Width.Value + PreviewSplitterColumn.Width.Value > previousOuterWidth)
+        {
+            ClampPreviewWidth();
+        }
+
+        // The upper panes' bottom borders form the terminal divider, so its
+        // splitter owns only a hit target in the zero-height row between them.
+        var terminalDragTop = Math.Max(4, thickness);
+        const double terminalDragBottom = 4;
+        TerminalSplitter.Height = terminalDragTop + terminalDragBottom;
+        TerminalSplitter.Margin = new Thickness(0, -terminalDragTop, 0, -terminalDragBottom);
+    }
+
+    private static void SetVerticalDivider(ColumnDefinition column, GridSplitter splitter,
+        bool visible, double thickness, bool extendLeft = false)
+    {
+        column.Width = new GridLength(visible ? thickness : 0);
+        splitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        splitter.Width = Math.Max(8, thickness);
+        var extra = splitter.Width - thickness;
+        // The preview's native WebView2 can cover WPF hit targets. Keep the
+        // extra drag area on the file-pane side of that boundary.
+        splitter.Margin = extendLeft
+            ? new Thickness(-extra, 0, 0, 0)
+            : new Thickness(-extra / 2, 0, -extra / 2, 0);
     }
 
     private void Grid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -119,7 +165,6 @@ public partial class MainWindow
 
     private void SetSplitVisible(bool visible)
     {
-        PaneSplitterColumn.Width = visible ? new GridLength(5) : new GridLength(0);
         if (visible)
         {
             ApplyPaneSplitRatio();
@@ -134,6 +179,7 @@ public partial class MainWindow
             }
         }
         RightPaneBorder.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePaneLayout();
         SplitButton.IsChecked = visible;
     }
 
@@ -162,9 +208,8 @@ public partial class MainWindow
             SidebarColumn.MinWidth = 0;
             SidebarColumn.Width = new GridLength(0);
         }
-        SidebarSplitterColumn.Width = visible ? new GridLength(5) : new GridLength(0);
         SidebarBorder.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        SidebarSplitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePaneLayout();
         FolderTreeButton.IsChecked = visible;
     }
 

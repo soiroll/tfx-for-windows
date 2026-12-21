@@ -870,11 +870,11 @@ img { max-width:100%; }
 
     private void SetPreviewVisible(bool visible)
     {
-        PreviewSplitterColumn.Width = visible ? new GridLength(5) : new GridLength(0);
         PreviewColumn.MinWidth = visible ? 240 : 0;
         var previewWidth = _settings.PreviewWidth >= 240 ? _settings.PreviewWidth : 320;
         PreviewColumn.Width = visible ? new GridLength(previewWidth) : new GridLength(0);
         PreviewHost.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePaneLayout();
         PreviewButton.IsChecked = visible;
         ClampPreviewWidth();
 
@@ -918,8 +918,8 @@ img { max-width:100%; }
             return; // not laid out yet
         }
 
-        var sidebar = SidebarColumn.ActualWidth > 0 ? SidebarColumn.ActualWidth : SidebarColumn.Width.Value;
-        var splitters = PreviewSplitterColumn.Width.Value + 5; // preview splitter + sidebar splitter
+        var sidebar = SidebarColumn.Width.Value;
+        var splitters = PreviewSplitterColumn.Width.Value + SidebarSplitterColumn.Width.Value;
         var maxPreview = available - sidebar - splitters - MainPaneColumn.MinWidth;
         if (maxPreview < PreviewColumn.MinWidth)
         {
