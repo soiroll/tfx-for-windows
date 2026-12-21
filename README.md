@@ -134,7 +134,7 @@ The native title bar is replaced by custom chrome when transparency is enabled. 
 - **Click** on a breadcrumb segment -> jump to that ancestor
 - **Click** on the empty area of the address bar -> switch to free-text edit mode
 - **Click** column header -> sort by that column (toggle ascending / descending)
-- **Drag** the Name column boundary in the header -> resize the file-name column
+- **Drag** a column boundary in the header -> resize that column
 
 ---
 

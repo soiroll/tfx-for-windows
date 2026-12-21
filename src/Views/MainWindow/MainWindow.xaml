@@ -332,7 +332,7 @@
                         <Grid>
                         <DataGrid x:Name="LeftGrid" ItemsSource="{Binding LeftItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" CanUserResizeColumns="True">
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn x:Name="LeftNameColumn" Header="Name" Width="280" MinWidth="200" SortMemberPath="Name" CanUserResize="True">
+                                <DataGridTemplateColumn x:Name="LeftNameColumn" Header="Name" Width="280" MinWidth="20" SortMemberPath="Name" CanUserResize="True">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Style="{StaticResource DropTargetNameBorder}" Tag="dropname" Margin="6,0,0,0" HorizontalAlignment="Left">
@@ -349,13 +349,13 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellEditingTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn x:Name="LeftGitColumn" Header="Git" Binding="{Binding GitStatusText}" SortMemberPath="GitStatusText" Width="30" ElementStyle="{StaticResource CenteredCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="LeftDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="LeftTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="LeftSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="LeftDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="LeftOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="LeftAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
+                                <DataGridTextColumn x:Name="LeftGitColumn" Header="Git" Binding="{Binding GitStatusText}" SortMemberPath="GitStatusText" Width="30" ElementStyle="{StaticResource CenteredCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="LeftIconView" Visibility="Collapsed" ItemsSource="{Binding LeftItems}"
@@ -428,7 +428,7 @@
                         <Grid>
                         <DataGrid x:Name="RightGrid" ItemsSource="{Binding RightItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" CanUserResizeColumns="True">
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn x:Name="RightNameColumn" Header="Name" Width="280" MinWidth="200" SortMemberPath="Name" CanUserResize="True">
+                                <DataGridTemplateColumn x:Name="RightNameColumn" Header="Name" Width="280" MinWidth="20" SortMemberPath="Name" CanUserResize="True">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Style="{StaticResource DropTargetNameBorder}" Tag="dropname" Margin="6,0,0,0" HorizontalAlignment="Left">
@@ -445,13 +445,13 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellEditingTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn x:Name="RightGitColumn" Header="Git" Binding="{Binding GitStatusText}" SortMemberPath="GitStatusText" Width="30" ElementStyle="{StaticResource CenteredCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="RightDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="RightTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="RightSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="RightDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="RightOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
-                                <DataGridTextColumn x:Name="RightAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="False" />
+                                <DataGridTextColumn x:Name="RightGitColumn" Header="Git" Binding="{Binding GitStatusText}" SortMemberPath="GitStatusText" Width="30" ElementStyle="{StaticResource CenteredCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="RightIconView" Visibility="Collapsed" ItemsSource="{Binding RightItems}"

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -109,7 +110,8 @@ public partial class MainWindow
 
     private void Grid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (sender is DataGrid grid && grid.SelectedItem is FileItem item)
+        if (sender is DataGrid grid && grid.SelectedItem is FileItem item
+            && FindVisualAncestor<DataGridColumnHeader>(e.OriginalSource as DependencyObject) is null)
         {
             OpenItem(grid, item);
         }
