@@ -23,6 +23,13 @@ public partial class MainWindow
         _rubberBandListBox = listBox;
         _rubberBandStart = e.GetPosition(source);
 
+        // The handled mouse event below suppresses WPF's normal click-to-focus.
+        // Give the listing keyboard focus even when the terminal owns native focus.
+        if (!source.IsKeyboardFocusWithin || IsFocusInTerminal())
+        {
+            FocusElement(source);
+        }
+
         if (grid is not null)
         {
             UpdateActivePane(grid);
