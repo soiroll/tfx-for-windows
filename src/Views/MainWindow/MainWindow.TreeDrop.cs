@@ -70,7 +70,8 @@ public partial class MainWindow
         // file panes, opened after the drag's modal loop unwinds.
         if (_nativeRightDragInProgress || e.Data.GetDataPresent(TfxRightDragFormat))
         {
-            e.Effects = DragDropEffects.Copy;
+            e.Effects = DragDropEffects.None;
+            paths = paths.ToArray();
             var allowMoveLink = !paths.Any(ArchivePath.Contains);
             Dispatcher.BeginInvoke(() => ShowRightDragMenu(FolderTree, allowMoveLink, chosen =>
             {
@@ -83,8 +84,9 @@ public partial class MainWindow
         }
 
         var effect = ResolveDropEffect(e, destination);
-        ExecuteDrop(paths, destination, effect);
-        e.Effects = effect;
+        var accepted = CanAcknowledgeAsyncDrop(e, effect) && ExecuteDrop(paths, destination, effect);
+        if (accepted && _pendingFileDragItem is not null) _ownFileJobDropAccepted = true;
+        e.Effects = accepted ? AcknowledgeAsyncDrop(e, effect) : DragDropEffects.None;
     }
 
     /// <summary>
@@ -175,7 +177,8 @@ public partial class MainWindow
     /// </summary>
     private void RefreshFolderTreeNodes(IReadOnlyList<string> sources, string destination)
     {
-        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { destination };
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(destination)) dirs.Add(destination);
         foreach (var source in sources)
         {
             if (Path.GetDirectoryName(source) is { Length: > 0 } parent)

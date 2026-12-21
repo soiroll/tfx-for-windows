@@ -993,7 +993,8 @@ public partial class MainWindow : Window
             Loc.F("{0} of {1} items", visibleCount, visibleCount + hiddenCount),
             GetFreeSpaceText(path),
             string.IsNullOrEmpty(branch) ? "" : "⎇ " + branch,
-            selection
+            selection,
+            PendingNavigationPath(pane) is { } pending ? Loc.F("Loading: {0}", pending) : ""
         };
         footer.Text = string.Join("  |  ", fields.Where(field => field.Length > 0));
     }
@@ -1025,7 +1026,7 @@ public partial class MainWindow : Window
 
             // Show the cached (possibly stale) value immediately, refresh in background.
             var staleText = cached.Text ?? "";
-            if (_freeSpacePending.Add(root))
+            if (_freeSpacePending.Count < 2 && _freeSpacePending.Add(root))
             {
                 _ = RefreshFreeSpaceAsync(root);
             }
@@ -1059,6 +1060,7 @@ public partial class MainWindow : Window
             });
 
             _freeSpaceCache[root] = (fetched, DateTime.UtcNow);
+            _freeSpacePending.Remove(root);
             UpdatePaneFooter(Pane.Left);
             UpdatePaneFooter(Pane.Right);
         }
@@ -1204,10 +1206,20 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (HasActiveFileJobs)
+        {
+            e.Cancel = true;
+            var message = Loc.T("File operations are still running. Wait for them to finish or cancel them in the Windows progress dialog.");
+            SetStatus(message);
+            new MessageDialog("tfx", message).ShowDialog();
+            return;
+        }
+
         // Flush synchronously — a debounced save pending at exit would be lost.
         SaveSettingsNow();
 
         CancelPersistentPreview(clearBrowser: false);
+        CancelSubfolderSearch();
         InvalidateNavigation(Pane.Left);
         InvalidateNavigation(Pane.Right);
         InvalidateListing(Pane.Left);

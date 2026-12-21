@@ -197,6 +197,7 @@ public partial class MainWindow
         else
         {
             InvalidateNavigation(Pane.Right);
+            CancelDirectoryRefresh(Pane.Right);
             RightPaneColumn.Width = new GridLength(0);
             if (_activeGrid == RightGrid)
             {
@@ -261,14 +262,16 @@ public partial class MainWindow
 
         if (string.Equals(oldLeftPath, oldRightPath, StringComparison.OrdinalIgnoreCase))
         {
+            InvalidateNavigation(Pane.Left);
+            InvalidateNavigation(Pane.Right);
             return;
         }
 
         // Both panes share cancellation. A superseding request to either pane
         // invalidates the entire swap, including any queued validation work.
         using var validation = new CancellationTokenSource();
-        var leftGeneration = BeginNavigationValidation(Pane.Left, validation);
-        var rightGeneration = BeginNavigationValidation(Pane.Right, validation);
+        var leftGeneration = BeginNavigationValidation(Pane.Left, validation, oldRightPath);
+        var rightGeneration = BeginNavigationValidation(Pane.Right, validation, oldLeftPath);
         var leftTab = ActiveTab(Pane.Left);
         var rightTab = ActiveTab(Pane.Right);
         bool IsCurrent() => !validation.IsCancellationRequested
@@ -277,23 +280,35 @@ public partial class MainWindow
             && ReferenceEquals(leftTab, ActiveTab(Pane.Left))
             && ReferenceEquals(rightTab, ActiveTab(Pane.Right))
             && RightPaneColumn.Width.Value > 0;
-        bool valid;
+        async Task<StagedListing?> StageSwapPaneAsync(Pane pane, string path)
+        {
+            var result = await StageNavigationAsync(pane, path, validation.Token, IsCurrent);
+            if (result is null && IsCurrent()) InvalidateNavigation(pane);
+            return result;
+        }
+
+        StagedListing?[] staged;
         try
         {
-            valid = await ValidateNavigationDestinationsAsync(validation.Token, IsCurrent, oldLeftPath, oldRightPath);
+            do
+            {
+                staged = await Task.WhenAll(
+                    StageSwapPaneAsync(Pane.Left, oldRightPath),
+                    StageSwapPaneAsync(Pane.Right, oldLeftPath));
+            }
+            while (IsCurrent() && staged.All(result => result is not null)
+                && staged.Any(result => !IsCurrentListing(result!)));
         }
         finally
         {
             FinishNavigationValidation(Pane.Left, leftGeneration);
             FinishNavigationValidation(Pane.Right, rightGeneration);
         }
-        if (!valid || !IsCurrent())
-        {
+        if (!IsCurrent() || staged[0] is not { } leftListing || staged[1] is not { } rightListing)
             return;
-        }
 
-        CommitNavigation(LeftGrid, oldRightPath);
-        CommitNavigation(RightGrid, oldLeftPath);
+        CommitNavigation(LeftGrid, oldRightPath, staged: leftListing);
+        CommitNavigation(RightGrid, oldLeftPath, staged: rightListing);
 
         // Follow the path: the active pane physically moves to the other side
         // so the user stays on the same folder they were viewing.
@@ -326,6 +341,10 @@ public partial class MainWindow
             !string.Equals(_leftPath, _rightPath, StringComparison.OrdinalIgnoreCase))
         {
             Navigate(RightGrid, _leftPath, false);
+        }
+        if (enabling)
+        {
+            _ = ReloadDiffAsync(RightGrid);
         }
 
         SaveSettings();

@@ -265,7 +265,6 @@ public partial class MainWindow
         // Skip items already in the destination folder for a move (self-move).
         var sources = FileTransferSelection.FilterSources(files, destination, move, FsHelpers.SamePath);
 
-        _cutBuffer = [];
         if (sources.Length == 0)
         {
             return;
@@ -281,7 +280,8 @@ public partial class MainWindow
         // name-collision dialogs (replace / skip / keep both); doing it inline on
         // the UI thread did not surface the collision dialog. Reload + status are
         // handled by CopyOrMoveWithProgress.
-        CopyOrMoveWithProgress(sources, destination, move, sameFolderCopy);
+        if (CopyOrMoveWithProgress(sources, destination, move, sameFolderCopy))
+            _cutBuffer = [];
     }
 
     /// <summary>
@@ -353,7 +353,8 @@ public partial class MainWindow
     private static string WriteClipboardFile(string directory, string defaultName, byte[] bytes)
     {
         var path = FsHelpers.NextAvailablePath(Path.Combine(directory, defaultName));
-        File.WriteAllBytes(path, bytes);
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        stream.Write(bytes);
         return path;
     }
 
@@ -862,41 +863,27 @@ public partial class MainWindow
     private void DeleteWithProgress(FileItem[] items, bool toRecycleBin)
     {
         var paths = items.Select(i => i.FullPath).ToArray();
+        var pane = ActivePane;
+        var tab = ActiveTab(pane);
+        var generation = ListingGeneration(pane);
         var focusIndex = FirstSelectedListingIndex(items);
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-
-        var thread = new System.Threading.Thread(() =>
+        SubmitFileJob(toRecycleBin ? "Move to Recycle Bin" : "Delete permanently", paths, null, () =>
+            ShellFileOperation.Delete(hwnd, paths, toRecycleBin, out var aborted) && !aborted, () =>
         {
-            var aborted = false;
-            string? error = null;
-            try
-            {
-                ShellFileOperation.Delete(hwnd, paths, toRecycleBin, out aborted);
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-            }
+            if (pane != ActivePane || !ReferenceEquals(tab, ActiveTab(pane)) ||
+                generation != ListingGeneration(pane) || PendingNavigationPath(pane) is not null ||
+                IsFocusInTerminal() || !new HashSet<FileItem>(items).SetEquals(ActiveSelectedItems())) return;
 
-            Dispatcher.BeginInvoke(() =>
-            {
-                RefreshActivePaneAfterMutation(focusIndex, paths);
-                if (error is not null)
-                {
-                    SetStatus(Loc.F("Delete failed: {0}", error));
-                }
-                else if (aborted)
-                {
-                    SetStatus(Loc.T("Operation cancelled or incomplete"));
-                }
-            });
-        })
-        {
-            IsBackground = true,
-            Name = "tfx-file-op"
-        };
-        thread.SetApartmentState(System.Threading.ApartmentState.STA);
-        thread.Start();
+            // Select a surviving neighbour before the diff update removes
+            // the deleted rows. A newer selection belongs to the user.
+            var view = _settings.ViewMode == ViewMode.Icons ? IconViewOf(pane).Items : GridOf(pane).Items;
+            var removed = new SearchPathSet(paths);
+            var neighbour = view.Cast<FileItem>().Skip(focusIndex)
+                .FirstOrDefault(row => !removed.ContainsOrIsAncestorOf(row.FullPath))
+                ?? view.Cast<FileItem>().Take(focusIndex).LastOrDefault(row => !removed.ContainsOrIsAncestorOf(row.FullPath));
+            if (neighbour is not null) SelectAndFocusActiveIndex(view.IndexOf(neighbour));
+        }, destructive: true);
     }
 
     private void NewFolder()
@@ -918,7 +905,7 @@ public partial class MainWindow
         try
         {
             var path = FsHelpers.NextAvailablePath(Path.Combine(GetCurrentPath(_activeGrid), Loc.T("New file") + ".txt"));
-            File.WriteAllBytes(path, []);
+            using (new FileStream(path, FileMode.CreateNew, FileAccess.Write)) { }
             BeginInlineCreate(Path.GetFileName(path));
         }
         catch (Exception ex)
@@ -1005,71 +992,46 @@ public partial class MainWindow
         var directory = Path.GetDirectoryName(item.FullPath) ?? GetCurrentPath(grid);
         var target = Path.Combine(directory, newName);
 
-        // A case-only change ("readme.txt" → "README.txt") targets the same file
-        // on a case-insensitive volume, so the existence probe would see the
-        // source itself; File/Directory.Move applies the in-place case change.
-        var caseOnly = string.Equals(newName, currentName, StringComparison.OrdinalIgnoreCase);
-        if (!caseOnly && (File.Exists(target) || Directory.Exists(target)))
-        {
-            ShowRenameError(Loc.F("Rename failed: \"{0}\" already exists", newName));
-            return;
-        }
-
-        try
-        {
-            if (item.IsDirectory)
-            {
-                Directory.Move(item.FullPath, target);
-            }
-            else
-            {
-                File.Move(item.FullPath, target);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowRenameError(Loc.F("Rename failed: {0}", ex.Message));
-            return;
-        }
-
-        // Restore selection on the renamed entry after the reload so the user
-        // keeps their place (and so arrow keys keep navigating). The name must be
-        // passed through Reload's selectName parameter — Reload itself calls
-        // SetPendingSelectionName, so setting it beforehand would be overwritten.
-        var renamedName = Path.GetFileName(target);
+        var source = item.FullPath;
+        var isDirectory = item.IsDirectory;
         var renamedPane = PaneOf(grid);
-
-        if (item.IsSearchResult)
+        var renamedTab = ActiveTab(renamedPane);
+        var originalListingPath = GetCurrentPath(grid);
+        var originalGeneration = ListingGeneration(renamedPane);
+        var caseOnly = string.Equals(newName, currentName, StringComparison.OrdinalIgnoreCase);
+        SubmitFileJob("Rename", [source], target, () =>
         {
-            // Stay in search mode: swap the renamed row (and any rows beneath a
-            // renamed folder) for rebuilt ones, keep the selection on it, and
-            // refresh the other pane in place.
-            var otherPane = renamedPane == Pane.Left ? Pane.Right : Pane.Left;
-            Dispatcher.BeginInvoke(() =>
+            if (!caseOnly && (File.Exists(target) || Directory.Exists(target)))
+                throw new IOException(Loc.F("Rename failed: \"{0}\" already exists", newName));
+            if (isDirectory)
+                Directory.Move(source, target);
+            else
+                File.Move(source, target);
+            return true;
+        }, () =>
+        {
+            if (!ReferenceEquals(renamedTab, ActiveTab(renamedPane)) ||
+                originalGeneration != ListingGeneration(renamedPane) ||
+                !FsHelpers.SamePath(originalListingPath, GetCurrentPath(grid)) ||
+                PendingNavigationPath(renamedPane) is not null ||
+                !ItemsOf(renamedPane).Contains(item)) return;
+
+            var ownsSelection = SelectedItems(grid).Contains(item);
+            if (item.IsSearchResult)
             {
                 var replacement = ReplaceSearchResultAfterRename(renamedPane, item, target);
-                if (replacement is not null && renamedPane == ActivePane)
+                if (replacement is not null && ownsSelection && renamedPane == ActivePane && !IsFocusInTerminal())
                 {
-                    // Index in the displayed (possibly sorted) view, which is
-                    // what SelectAndFocusActiveIndex expects.
                     var view = _settings.ViewMode == ViewMode.Icons
-                        ? IconViewOf(renamedPane).Items
-                        : GridOf(renamedPane).Items;
+                        ? IconViewOf(renamedPane).Items : grid.Items;
                     SelectAndFocusActiveIndex(view.IndexOf(replacement));
                 }
-                if (!IsPaneInSearchMode(otherPane))
-                {
-                    _ = ReloadDiffAsync(GridOf(otherPane));
-                }
-            }, DispatcherPriority.Background);
-            return;
-        }
-
-        Dispatcher.BeginInvoke(() =>
-        {
-            Reload(LeftGrid, renamedPane == Pane.Left ? renamedName : null);
-            Reload(RightGrid, renamedPane == Pane.Right ? renamedName : null);
-        }, DispatcherPriority.Background);
+            }
+            else if (ownsSelection && renamedPane == ActivePane && !IsFocusInTerminal())
+            {
+                Reload(grid, newName);
+            }
+        }, destructive: true);
     }
 
     /// <summary>

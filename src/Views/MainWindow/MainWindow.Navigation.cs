@@ -16,26 +16,50 @@ public partial class MainWindow
     private readonly Dictionary<Pane, (string Path, bool PushHistory, string? SelectName)> _pendingNavigation = new();
     private readonly Dictionary<Pane, CancellationTokenSource> _navigationValidations = new();
 
+    private readonly Dictionary<Pane, string> _pendingNavigationPaths = new();
+    private readonly SemaphoreSlim _leftListingReadGate = new(2);
+    private readonly SemaphoreSlim _rightListingReadGate = new(2);
+
+    private string? PendingNavigationPath(Pane pane) => _pendingNavigationPaths.GetValueOrDefault(pane);
+
+    private void ClearNavigationOwner(Pane pane)
+    {
+        _navigationGenerations[pane] = _navigationGenerations.GetValueOrDefault(pane) + 1;
+        _navigationValidations.Remove(pane);
+        _pendingNavigation.Remove(pane);
+        var hadPending = _pendingNavigationPaths.Remove(pane);
+        CancelCwdSyncForNavigation(pane);
+        if (hadPending) UpdatePaneFooter(pane);
+        ResumeDeferredRefresh(pane);
+    }
+
     private long InvalidateNavigation(Pane pane)
     {
-        var generation = _navigationGenerations.GetValueOrDefault(pane) + 1;
-        _navigationGenerations[pane] = generation;
-        CancelCwdSyncForNavigation(pane);
-        _pendingNavigation.Remove(pane);
-        if (_navigationValidations.Remove(pane, out var previous))
+        if (_navigationValidations.TryGetValue(pane, out var previous))
         {
+            // A superseded swap must detach both owners even if its worker is blocked.
+            foreach (var owner in _navigationValidations
+                         .Where(pair => ReferenceEquals(pair.Value, previous)).Select(pair => pair.Key).ToArray())
+                ClearNavigationOwner(owner);
             previous.Cancel();
         }
-        return generation;
+        else
+        {
+            ClearNavigationOwner(pane);
+        }
+        return _navigationGenerations[pane];
     }
 
     private bool IsCurrentNavigation(Pane pane, long generation) =>
         _navigationGenerations.GetValueOrDefault(pane) == generation;
 
-    private long BeginNavigationValidation(Pane pane, CancellationTokenSource validation)
+    private long BeginNavigationValidation(Pane pane, CancellationTokenSource validation, string path)
     {
         var generation = InvalidateNavigation(pane);
         _navigationValidations[pane] = validation;
+        _pendingNavigationPaths[pane] = path;
+        CancelDirectoryRefresh(pane);
+        UpdatePaneFooter(pane);
         return generation;
     }
 
@@ -45,45 +69,67 @@ public partial class MainWindow
         {
             _navigationValidations.Remove(pane);
             _pendingNavigation.Remove(pane);
+            _pendingNavigationPaths.Remove(pane);
+            UpdatePaneFooter(pane);
+            ResumeDeferredRefresh(pane);
         }
     }
 
-    private async Task<bool> ValidateNavigationDestinationsAsync(CancellationToken token,
-        Func<bool> isCurrent, params string[] paths)
+    private DirectoryLoadOptions ListingOptions() => new(ShowHidden,
+        LoadSmallIcons: false, LoadLargeIcons: false, IsFileColumnVisible("Owner"));
+
+    // Hold the permit until synchronous I/O really exits. Cancellation can
+    // remove queued work but cannot interrupt every filesystem operation.
+    private async Task<T> RunListingReadAsync<T>(Pane pane, Func<T> read, CancellationToken token)
     {
-        bool[] valid;
+        var gate = pane == Pane.Left ? _leftListingReadGate : _rightListingReadGate;
+        await gate.WaitAsync(token);
         try
         {
-            // Each request runs independently. Cancellation skips queued checks and
-            // stops archive scans between entries. A synchronous OS existence check
-            // already in progress may still block its worker until the OS returns.
-            valid = await Task.WhenAll(paths.Select(path =>
-                Task.Run(() => NavigationPath.Exists(path, token), token)));
+            return await Task.Run(read, token);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private long _fileMutationRevision;
+
+    private sealed record StagedListing(List<FileItem> Items, int HiddenCount,
+        DirectoryLoadOptions Options, long MutationRevision);
+
+    private bool IsCurrentListing(StagedListing listing) =>
+        listing.Options == ListingOptions() && listing.MutationRevision == _fileMutationRevision;
+
+    private async Task<StagedListing?> StageNavigationAsync(Pane pane, string path,
+        CancellationToken token, Func<bool> isCurrent)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested && isCurrent())
+            {
+                var options = ListingOptions();
+                var revision = _fileMutationRevision;
+                var (items, hiddenCount) = await RunListingReadAsync(pane,
+                    () => DirectoryLoader.Load(path, options, token), token);
+                if (token.IsCancellationRequested || !isCurrent()) return null;
+                var result = new StagedListing(items, hiddenCount, options, revision);
+                if (IsCurrentListing(result)) return result;
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            return false;
         }
         catch (Exception ex)
         {
             if (!token.IsCancellationRequested && isCurrent())
             {
-                SetStatus(ex.Message);
+                SetStatus(ex is DirectoryNotFoundException or FileNotFoundException
+                    ? Loc.F("Folder not found: {0}", path) : ex.Message);
             }
-            return false;
         }
-
-        if (token.IsCancellationRequested || !isCurrent())
-        {
-            return false;
-        }
-        var invalid = Array.IndexOf(valid, false);
-        if (invalid >= 0)
-        {
-            SetStatus(Loc.F("Folder not found: {0}", paths[invalid]));
-            return false;
-        }
-        return true;
+        return null;
     }
 
     private void Navigate(DataGrid grid, string path, bool pushHistory, string? selectName = "..")
@@ -105,7 +151,7 @@ public partial class MainWindow
     {
         var pane = PaneOf(grid);
         using var validation = new CancellationTokenSource();
-        var generation = BeginNavigationValidation(pane, validation);
+        var generation = BeginNavigationValidation(pane, validation, path);
         if (updateHistory is null && isStillCurrent is null && reloadSamePath)
         {
             _pendingNavigation[pane] = (path, pushHistory, selectName);
@@ -114,16 +160,20 @@ public partial class MainWindow
         var current = GetCurrentPath(grid);
         bool IsCurrent() => !validation.IsCancellationRequested && IsCurrentNavigation(pane, generation)
             && ReferenceEquals(tab, ActiveTab(pane)) && (isStillCurrent?.Invoke() ?? true);
-        bool valid;
+        StagedListing? staged;
         try
         {
-            valid = await ValidateNavigationDestinationsAsync(validation.Token, IsCurrent, path);
+            do
+            {
+                staged = await StageNavigationAsync(pane, path, validation.Token, IsCurrent);
+            }
+            while (IsCurrent() && staged is not null && !IsCurrentListing(staged));
         }
         finally
         {
             FinishNavigationValidation(pane, generation);
         }
-        if (!valid || !IsCurrent())
+        if (staged is null || !IsCurrent() || !IsCurrentListing(staged))
         {
             if (IsCurrent() && pane == ActivePane)
             {
@@ -146,15 +196,17 @@ public partial class MainWindow
             tab.Forward.Clear();
         }
         updateHistory?.Invoke(tab, current);
-        CommitNavigation(grid, path, selectName, fromFolderTree);
+        CommitNavigation(grid, path, selectName, fromFolderTree, staged);
         return true;
     }
 
     // Startup already validates its paths before seeding tabs.
-    private void CommitNavigation(DataGrid grid, string path, string? selectName = "..", bool fromFolderTree = false)
+    private void CommitNavigation(DataGrid grid, string path, string? selectName = "..", bool fromFolderTree = false,
+        StagedListing? staged = null)
     {
         var pane = PaneOf(grid);
         InvalidateNavigation(pane);
+        InvalidateListing(pane);
         var pathChanged = !string.Equals(PathOf(pane), path, StringComparison.OrdinalIgnoreCase);
         if (pane == ActivePane)
         {
@@ -168,7 +220,7 @@ public partial class MainWindow
         var tab = ActiveTab(pane);
         tab.Path = path;
         SetPathOf(pane, path);
-        if (pathChanged)
+        if (pathChanged || staged is not null)
         {
             tab.SelectedName = selectName;
             SetPendingRename(pane, false);
@@ -176,7 +228,15 @@ public partial class MainWindow
         }
         RebuildTabStrip(pane);
 
-        Reload(grid, selectName);
+        if (staged is null)
+        {
+            Reload(grid, selectName);
+        }
+        else
+        {
+            SetPendingSelectionName(pane, selectName);
+            ApplyLoadedListing(grid, pane, path, staged.Items, staged.HiddenCount);
+        }
         UpdatePathText();
         if (grid == _activeGrid)
         {
@@ -260,7 +320,7 @@ public partial class MainWindow
         }
         // A same-folder refresh keeps its rows. Navigation and tab switching
         // clear their old rows when committing the new path.
-        var target = ItemsOf(pane);
+        var tab = ActiveTab(pane);
         // Shell icons are never rendered (both views bind the IconGlyph font
         // glyph), so skip SHGetFileInfo per row entirely.
         var options = new DirectoryLoadOptions(
@@ -278,64 +338,15 @@ public partial class MainWindow
 
         try
         {
-            var (items, hiddenCount) = await Task.Run(() => DirectoryLoader.Load(path, options, token), token);
+            var (items, hiddenCount) = await RunListingReadAsync(pane, () => DirectoryLoader.Load(path, options, token), token);
             if (token.IsCancellationRequested || ListingGeneration(pane) != generation
+                || !ReferenceEquals(tab, ActiveTab(pane)) || options != ListingOptions()
                 || !string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-            // Single Reset swap: with a column sort active, per-item Add would
-            // sorted-insert into the ListCollectionView (O(n²) for the folder)
-            // and invalidate the view once per row.
-            _hiddenCounts[pane] = (path, hiddenCount);
-            var syncing = _syncingSelection;
-            _syncingSelection = syncing || pane != ActivePane || _treePreviewPath is not null;
-            try
-            {
-                target.ReplaceAll(items);
-                RestoreListingSort(pane);
-            }
-            finally
-            {
-                _syncingSelection = syncing;
-            }
-
-            ApplyPendingSelection(grid, pane);
-            ApplyGitBadges(pane);
-            // Keep the FOLDERS tree's realized node in sync with the fresh
-            // listing (folders created / renamed / deleted since last load).
-            SyncTreeNodeToListing(path, items);
-            // Refresh the pinned-list highlight so it matches the freshly
-            // loaded folder (or clears if the path no longer corresponds to
-            // any pinned entry). Without this the pinned list stays stuck on
-            // the last-clicked entry, making re-click a no-op.
-            if (PaneOf(grid) == ActivePane)
-            {
-                SyncPinnedSelectionToActivePane();
-                SyncDiskSelectionToActivePane();
-            }
-
-            // First successful reload of the left pane after startup: force
-            // focus onto the ".." row (or the first entry at a drive root)
-            // so the user can immediately use Up / Down. This is the reliable
-            // event-driven path; the Loaded handler in MainWindow.xaml.cs is
-            // a belt-and-braces backup.
-            if (!_initialLeftFocusDone && grid == LeftGrid && grid.Items.Count > 0)
-            {
-                _initialLeftFocusDone = true;
-                if (grid.SelectedItem is null && (pane != ActivePane || _treePreviewPath is null))
-                {
-                    SetPendingSelectionName(pane, ((FileItem)grid.Items[0]).Name);
-                    ApplyPendingSelection(grid, pane);
-                }
-                if (pane == ActivePane && !IsFocusInTerminal() && _treePreviewPath is null)
-                {
-                    FocusPane(Pane.Left);
-                }
-            }
-
-            UpdateStatus();
+            ApplyLoadedListing(grid, pane, path, items, hiddenCount);
         }
         catch (OperationCanceledException)
         {
@@ -352,10 +363,66 @@ public partial class MainWindow
             if (ListingGeneration(pane) == generation)
             {
                 SetReloadToken(pane, null);
-                cts.Dispose();
                 ResumeDeferredRefresh(pane);
             }
+            cts.Dispose();
         }
+    }
+
+    private void ApplyLoadedListing(DataGrid grid, Pane pane, string path, List<FileItem> items, int hiddenCount)
+    {
+        var target = ItemsOf(pane);
+        // Single Reset swap: with a column sort active, per-item Add would
+        // sorted-insert into the ListCollectionView (O(n²) for the folder)
+        // and invalidate the view once per row.
+        _hiddenCounts[pane] = (path, hiddenCount);
+        var syncing = _syncingSelection;
+        _syncingSelection = syncing || pane != ActivePane || _treePreviewPath is not null;
+        try
+        {
+            target.ReplaceAll(items);
+            RestoreListingSort(pane);
+        }
+        finally
+        {
+            _syncingSelection = syncing;
+        }
+
+        ApplyPendingSelection(grid, pane);
+        ApplyGitBadges(pane);
+        // Keep the FOLDERS tree's realized node in sync with the fresh
+        // listing (folders created / renamed / deleted since last load).
+        SyncTreeNodeToListing(path, items);
+        // Refresh the pinned-list highlight so it matches the freshly
+        // loaded folder (or clears if the path no longer corresponds to
+        // any pinned entry). Without this the pinned list stays stuck on
+        // the last-clicked entry, making re-click a no-op.
+        if (PaneOf(grid) == ActivePane)
+        {
+            SyncPinnedSelectionToActivePane();
+            SyncDiskSelectionToActivePane();
+        }
+
+        // First successful reload of the left pane after startup: force
+        // focus onto the ".." row (or the first entry at a drive root)
+        // so the user can immediately use Up / Down. This is the reliable
+        // event-driven path; the Loaded handler in MainWindow.xaml.cs is
+        // a belt-and-braces backup.
+        if (!_initialLeftFocusDone && grid == LeftGrid && grid.Items.Count > 0)
+        {
+            _initialLeftFocusDone = true;
+            if (grid.SelectedItem is null && (pane != ActivePane || _treePreviewPath is null))
+            {
+                SetPendingSelectionName(pane, ((FileItem)grid.Items[0]).Name);
+                ApplyPendingSelection(grid, pane);
+            }
+            if (pane == ActivePane && !IsFocusInTerminal() && _treePreviewPath is null)
+            {
+                FocusPane(Pane.Left);
+            }
+        }
+
+        UpdateStatus();
     }
 
     private long ListingGeneration(Pane pane) => _listingGenerations.GetValueOrDefault(pane);
@@ -372,7 +439,6 @@ public partial class MainWindow
         var previous = ReloadToken(pane);
         SetReloadToken(pane, null);
         previous?.Cancel();
-        previous?.Dispose();
     }
 
     private void SetReloadToken(Pane pane, CancellationTokenSource? token)
@@ -663,46 +729,6 @@ public partial class MainWindow
             index++;
         }
         return 0;
-    }
-
-    /// <summary>
-    /// Diff-refreshes both panes after a mutation (delete) so the lists update in
-    /// place without flicker, then selects/focuses the active listing row at
-    /// <paramref name="focusIndex"/> (clamped) so focus stays on a sensible
-    /// neighbour of the removed item.
-    /// </summary>
-    /// <summary>
-    /// Refreshes both panes after items were removed (delete). A pane showing
-    /// subfolder-search results stays in search mode and only drops the rows
-    /// under <paramref name="affectedPaths"/> that no longer exist.
-    /// </summary>
-    private async void RefreshActivePaneAfterMutation(int focusIndex, IReadOnlyCollection<string>? affectedPaths = null)
-    {
-        var pane = ActivePane;
-        var other = pane == Pane.Left ? Pane.Right : Pane.Left;
-
-        if (affectedPaths is not null && IsPaneInSearchMode(pane))
-        {
-            PruneSearchResults(pane, affectedPaths);
-        }
-        else
-        {
-            await ReloadDiffAsync(GridOf(pane));
-        }
-
-        if (affectedPaths is not null && IsPaneInSearchMode(other))
-        {
-            PruneSearchResults(other, affectedPaths);
-        }
-        else
-        {
-            _ = ReloadDiffAsync(GridOf(other));
-        }
-
-        if (pane == ActivePane)
-        {
-            SelectAndFocusActiveIndex(focusIndex);
-        }
     }
 
     private void SelectAndFocusActiveIndex(int index)

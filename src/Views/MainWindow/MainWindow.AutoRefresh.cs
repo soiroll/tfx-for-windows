@@ -22,6 +22,9 @@ public partial class MainWindow
     private readonly RefreshRequests _rightRefresh = new();
     private readonly Dictionary<Pane, CancellationTokenSource> _directoryRefreshReads = new();
     private bool _autoRefreshDisposed;
+    private readonly Dictionary<Pane, CancellationTokenSource> _watcherBuilds = new();
+    private readonly SemaphoreSlim _leftWatcherGate = new(1);
+    private readonly SemaphoreSlim _rightWatcherGate = new(1);
 
     private RefreshRequests RefreshFor(Pane pane) => pane == Pane.Left ? _leftRefresh : _rightRefresh;
 
@@ -95,6 +98,8 @@ public partial class MainWindow
         _autoRefreshDisposed = true;
         foreach (var read in _directoryRefreshReads.Values)
             read.Cancel();
+        foreach (var build in _watcherBuilds.Values)
+            build.Cancel();
         _periodicTimer?.Stop();
         _leftDebounceTimer?.Stop();
         _rightDebounceTimer?.Stop();
@@ -116,6 +121,7 @@ public partial class MainWindow
     {
         if (_autoRefreshDisposed) return;
         var generation = pane == Pane.Left ? ++_leftWatcherGeneration : ++_rightWatcherGeneration;
+        if (_watcherBuilds.Remove(pane, out var previous)) previous.Cancel();
         var existing = pane == Pane.Left ? _leftWatcher : _rightWatcher;
         existing?.Dispose();
         SetWatcher(pane, null);
@@ -137,35 +143,51 @@ public partial class MainWindow
         // Run Directory.Exists and FileSystemWatcher creation on a background
         // thread so a slow drive does not stall the UI during navigation.
         FileSystemWatcher? watcher;
+        using var build = new CancellationTokenSource();
+        _watcherBuilds[pane] = build;
+        var gate = pane == Pane.Left ? _leftWatcherGate : _rightWatcherGate;
         try
         {
-            watcher = await Task.Run(() =>
+            await gate.WaitAsync(build.Token);
+            try
             {
-                try
+                watcher = await Task.Run(() =>
                 {
-                    if (!Directory.Exists(path))
+                    try
+                    {
+                        if (!Directory.Exists(path))
+                        {
+                            return null;
+                        }
+                        return new FileSystemWatcher(path)
+                        {
+                            NotifyFilter = NotifyFilters.FileName
+                                | NotifyFilters.DirectoryName
+                                | NotifyFilters.LastWrite
+                                | NotifyFilters.Size
+                                | NotifyFilters.Attributes,
+                            IncludeSubdirectories = false,
+                        };
+                    }
+                    catch
                     {
                         return null;
                     }
-                    return new FileSystemWatcher(path)
-                    {
-                        NotifyFilter = NotifyFilters.FileName
-                            | NotifyFilters.DirectoryName
-                            | NotifyFilters.LastWrite
-                            | NotifyFilters.Size
-                            | NotifyFilters.Attributes,
-                        IncludeSubdirectories = false,
-                    };
-                }
-                catch
-                {
-                    return null;
-                }
-            });
+                }, build.Token);
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
         catch
         {
             return;
+        }
+        finally
+        {
+            if (_watcherBuilds.TryGetValue(pane, out var current) && ReferenceEquals(current, build))
+                _watcherBuilds.Remove(pane);
         }
 
         if (watcher is null)
@@ -313,7 +335,8 @@ public partial class MainWindow
 
     private void ResumeDeferredRefresh(Pane pane)
     {
-        if (_autoRefreshDisposed || IsPaneInSearchMode(pane) || IsListingLoading(pane)) return;
+        if (_autoRefreshDisposed || IsPaneInSearchMode(pane) || IsListingLoading(pane)
+            || PendingNavigationPath(pane) is not null || (pane == Pane.Right && RightPaneColumn.Width.Value == 0)) return;
         var requests = RefreshFor(pane);
         if (!requests.Pending || requests.Running) return;
         // A busy pane retries at the debounce interval rather than spinning.
@@ -328,7 +351,8 @@ public partial class MainWindow
         if (IsPaneInSearchMode(pane)) return;
         var requests = RefreshFor(pane);
         requests.Request();
-        if (!requests.TryBegin(IsListingLoading(pane) || IsBusyForRefresh(grid)))
+        if (pane == Pane.Right && RightPaneColumn.Width.Value == 0) return;
+        if (!requests.TryBegin(IsListingLoading(pane) || PendingNavigationPath(pane) is not null || IsBusyForRefresh(grid)))
         {
             ResumeDeferredRefresh(pane);
             return;
@@ -351,7 +375,10 @@ public partial class MainWindow
     private void CancelDirectoryRefresh(Pane pane)
     {
         if (_directoryRefreshReads.TryGetValue(pane, out var read))
+        {
+            RequestDeferredRefresh(pane);
             read.Cancel();
+        }
     }
 
     private async Task ReloadDiffCoreAsync(DataGrid grid, Pane pane, CancellationToken token)
@@ -377,7 +404,7 @@ public partial class MainWindow
         {
             // Run Directory.Exists on the background thread along with the
             // enumeration — both can stall on a slow / offline network share.
-            result = await Task.Run<(List<FileItem> Items, int HiddenCount)?>(() =>
+            result = await RunListingReadAsync<(List<FileItem> Items, int HiddenCount)?>(pane, () =>
             {
                 token.ThrowIfCancellationRequested();
                 if (!Directory.Exists(path))
@@ -399,7 +426,7 @@ public partial class MainWindow
         }
 
         if (token.IsCancellationRequested || _autoRefreshDisposed || generation != ListingGeneration(pane) ||
-            IsPaneInSearchMode(pane) || IsListingLoading(pane) ||
+            IsPaneInSearchMode(pane) || IsListingLoading(pane) || PendingNavigationPath(pane) is not null ||
             !string.Equals(GetCurrentPath(grid), path, StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -464,7 +491,7 @@ public partial class MainWindow
             {
                 for (i = 0; i < existing.Count; i++)
                 {
-                    MergeMutable(existing[i], newItems[i]);
+                    MergeOrReplace(existing, i, newItems[i]);
                 }
                 return;
             }
@@ -495,7 +522,7 @@ public partial class MainWindow
             var n = newItems[i];
             if (i < existing.Count && NameEquals(existing[i].Name, n.Name))
             {
-                MergeMutable(existing[i], n);
+                MergeOrReplace(existing, i, n);
                 continue;
             }
 
@@ -513,7 +540,7 @@ public partial class MainWindow
                 {
                     existing.Move(found, i);
                 }
-                MergeMutable(existing[i], n);
+                MergeOrReplace(existing, i, n);
             }
             else
             {
@@ -522,9 +549,15 @@ public partial class MainWindow
         }
     }
 
-    private static void MergeMutable(FileItem existing, FileItem fresh)
+    private static void MergeOrReplace(ObservableCollection<FileItem> items, int index, FileItem fresh)
     {
-        if (existing.HasMutableDifferenceFrom(fresh))
+        var existing = items[index];
+        if (!string.Equals(existing.Name, fresh.Name, StringComparison.Ordinal))
+        {
+            // A case-only rename changes the immutable Name and FullPath.
+            items[index] = fresh;
+        }
+        else if (existing.HasMutableDifferenceFrom(fresh))
         {
             existing.UpdateMutableFrom(fresh);
         }

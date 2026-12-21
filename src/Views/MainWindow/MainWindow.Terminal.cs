@@ -791,7 +791,7 @@ public partial class MainWindow
             var tracked = session.Output.CurrentDirectory;
             if (activeKind == TerminalShellKind.PowerShell && !string.IsNullOrEmpty(tracked))
             {
-                var exists = await Task.Run(() => Directory.Exists(tracked), token);
+                var exists = await RunListingReadAsync(pane, () => Directory.Exists(tracked), token);
                 if (!IsCurrentCwdSync(request))
                     return;
                 if (exists)

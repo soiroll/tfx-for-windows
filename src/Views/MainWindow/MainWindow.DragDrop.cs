@@ -19,6 +19,7 @@ public partial class MainWindow
     /// modifier-key resolved effect directly.
     /// </summary>
     private const string TfxRightDragFormat = "Tfx.RightDrag";
+    private bool _ownFileJobDropAccepted;
 
     private void Grid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -119,6 +120,7 @@ public partial class MainWindow
     /// </summary>
     private void StartFileDrag(DependencyObject source, bool isRightDrag)
     {
+        _ownFileJobDropAccepted = false;
         var paths = _pendingFileDragPaths;
         if (paths.Length == 0)
         {
@@ -256,12 +258,10 @@ public partial class MainWindow
             _suppressNextContextMenu = true;
         }
 
-        if (effect != DragDropEffects.None)
+        if (effect != DragDropEffects.None && !_ownFileJobDropAccepted)
         {
-            // A pane showing search results stays in search mode and only
-            // drops the dragged rows that are gone (moved away). For an
-            // intra-app drop the shell operation may still be running here;
-            // its completion prunes again once the files have actually moved.
+            // Refresh after an external drop. An internal file job refreshes
+            // its affected panes when the actual operation finishes.
             var dragged = _pendingFileDragPaths;
             foreach (var pane in new[] { Pane.Left, Pane.Right })
             {
@@ -304,6 +304,7 @@ public partial class MainWindow
         if (ArchivePath.Contains(destination))
         {
             e.Handled = true;
+            e.Effects = DragDropEffects.None;
             return;
         }
 
@@ -327,9 +328,9 @@ public partial class MainWindow
         if (_nativeRightDragInProgress || e.Data.GetDataPresent(TfxRightDragFormat))
         {
             e.Handled = true;
-            // Provisional effect for the source (triggers its reload); the
-            // actual operation runs from the menu choice below.
-            e.Effects = DragDropEffects.Copy;
+            // The operation has not been chosen or admitted yet.
+            e.Effects = DragDropEffects.None;
+            paths = paths.ToArray();
             var placement = view as UIElement;
             var allowMoveLink = !paths.Any(ArchivePath.Contains);
             Dispatcher.BeginInvoke(() => ShowRightDragMenu(placement, allowMoveLink, chosen =>
@@ -343,33 +344,32 @@ public partial class MainWindow
         }
 
         var effect = ResolveDropEffect(e, destination);
-        ExecuteDrop(paths, destination, effect);
-        e.Effects = effect;
+        var accepted = CanAcknowledgeAsyncDrop(e, effect) && ExecuteDrop(paths, destination, effect);
+        if (accepted && _pendingFileDragItem is not null) _ownFileJobDropAccepted = true;
+        e.Effects = accepted ? AcknowledgeAsyncDrop(e, effect) : DragDropEffects.None;
+        e.Handled = true;
     }
 
     /// <summary>
-    /// Shared drop-execution core. Performs the Copy / Move / Link operation
-    /// for each source path, verifies the move actually removed the source
-    /// (catches cross-volume copy + delete failures), surfaces left-behind /
-    /// failed items via the status bar, and reloads both panes.
+    /// Admits the requested copy, move or shortcut as a bounded file job.
+    /// The return value indicates admission, before the operation completes.
     /// </summary>
-    private void ExecuteDrop(string[] paths, string destination, DragDropEffects effect)
+    private bool ExecuteDrop(string[] paths, string destination, DragDropEffects effect)
     {
         // Items dragged out of the Recycle Bin are always moved (restored into
         // the destination under their original names) — a copy would leave the
         // $R file behind, and a shortcut would point at the $R path.
         if (paths.Any(FsHelpers.IsRecycleBinPath))
         {
-            CopyOrMoveWithProgress(paths, destination, move: true);
-            return;
+            return CopyOrMoveWithProgress(paths, destination, move: true);
         }
 
         if (effect == DragDropEffects.Link)
         {
-            ExecuteCreateShortcuts(paths, destination);
-            return;
+            return ExecuteCreateShortcuts(paths, destination);
         }
 
+        if (effect != DragDropEffects.Copy && effect != DragDropEffects.Move) return false;
         var move = effect == DragDropEffects.Move;
 
         // Skip items that are already in the destination folder (dragging within
@@ -377,7 +377,7 @@ public partial class MainWindow
         var sources = FileTransferSelection.FilterSources(paths, destination, move, FsHelpers.SamePath);
         if (sources.Length == 0)
         {
-            return;
+            return false;
         }
 
         // A copy whose sources all live in the destination folder is an in-place
@@ -385,32 +385,45 @@ public partial class MainWindow
         // shell's "source and destination are the same" skip/cancel error.
         var sameFolderCopy = FileTransferSelection.IsSameFolderCopy(sources, destination, move, FsHelpers.SamePath);
 
-        CopyOrMoveWithProgress(sources, destination, move, sameFolderCopy);
+        return CopyOrMoveWithProgress(sources, destination, move, sameFolderCopy);
     }
 
-    private void ExecuteCreateShortcuts(string[] paths, string destination)
+    // A queued move must never acknowledge DROPEFFECT_MOVE: an OLE source
+    // may delete the originals immediately after DoDragDrop returns.
+    private bool CanAcknowledgeAsyncDrop(DragEventArgs e, DragDropEffects effect)
     {
-        var failed = new List<string>();
-        foreach (var source in paths)
-        {
-            try
-            {
-                var lnkName = Loc.F("{0} - Shortcut.lnk", Path.GetFileName(source));
-                var lnkPath = FsHelpers.NextAvailablePath(Path.Combine(destination, lnkName));
-                FsHelpers.CreateShortcut(source, lnkPath);
-            }
-            catch (Exception ex)
-            {
-                failed.Add($"{Path.GetFileName(source)} ({ex.Message})");
-            }
-        }
+        if (AcknowledgeAsyncDrop(e, effect) != DragDropEffects.None) return true;
+        SetStatus(Loc.T("Drop rejected: source does not allow a safe asynchronous drop"));
+        return false;
+    }
 
-        Reload(LeftGrid);
-        Reload(RightGrid);
-        if (failed.Count > 0)
+    private static DragDropEffects AcknowledgeAsyncDrop(DragEventArgs e, DragDropEffects effect) =>
+        effect == DragDropEffects.Link && (e.AllowedEffects & DragDropEffects.Link) != 0
+            ? DragDropEffects.Link
+            : (e.AllowedEffects & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.None;
+
+    private bool ExecuteCreateShortcuts(string[] paths, string destination)
+    {
+        var sources = paths.ToArray();
+        return SubmitFileJob("Create shortcut", sources, destination, () =>
         {
-            SetStatus(Loc.F("Failed: {0}", string.Join(", ", failed)));
-        }
+            var failed = new List<string>();
+            foreach (var source in sources)
+            {
+                try
+                {
+                    var lnkName = Loc.F("{0} - Shortcut.lnk", Path.GetFileName(source));
+                    var lnkPath = FsHelpers.NextAvailablePath(Path.Combine(destination, lnkName));
+                    FsHelpers.CreateShortcut(source, lnkPath);
+                }
+                catch (Exception ex)
+                {
+                    failed.Add($"{Path.GetFileName(source)} ({ex.Message})");
+                }
+            }
+            if (failed.Count > 0) throw new IOException(Loc.F("Failed: {0}", string.Join(", ", failed)));
+            return true;
+        });
     }
 
     /// <summary>
@@ -427,66 +440,35 @@ public partial class MainWindow
     /// input-synchronous re-entrant COM call that crashes the process. A separate
     /// STA thread is fully decoupled from the drag loop.
     /// </remarks>
-    private void CopyOrMoveWithProgress(IReadOnlyList<string> sources, string destination, bool move, bool renameOnCollision = false)
+    private bool CopyOrMoveWithProgress(IReadOnlyList<string> sources, string destination, bool move, bool renameOnCollision = false)
     {
         var sourcesCopy = sources.ToArray();
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        // Sources dragged / cut from the Recycle Bin arrive as $R… physical
-        // paths; they go through the shell-item route that restores the
-        // original names and always move (the bin entry must go away).
         var fromRecycleBin = sourcesCopy.Any(FsHelpers.IsRecycleBinPath);
-
-        var thread = new System.Threading.Thread(() =>
+        return SubmitFileJob(fromRecycleBin || move ? "Move" : "Copy", sourcesCopy, destination, () =>
         {
-            var aborted = false;
-            string? error = null;
-            try
-            {
-                if (fromRecycleBin)
-                {
-                    ShellFileOperation.MoveFromRecycleBin(hwnd, sourcesCopy, destination, out aborted);
-                }
-                else
-                {
-                    ShellFileOperation.CopyOrMove(hwnd, sourcesCopy, destination, move, renameOnCollision, out aborted);
-                }
-            }
-            catch (Exception ex)
-            {
-                // E.g. the destination folder vanished between the paste and the
-                // shell resolving it — without a status the paste fails silently
-                // and the user believes the copy happened.
-                error = ex.Message;
-            }
+            bool aborted;
+            var started = fromRecycleBin
+                ? ShellFileOperation.MoveFromRecycleBin(hwnd, sourcesCopy, destination, out aborted)
+                : ShellFileOperation.CopyOrMove(hwnd, sourcesCopy, destination, move, renameOnCollision, out aborted);
+            if (!started || aborted) return false;
+            if (!fromRecycleBin && !move) return true;
 
-            Dispatcher.BeginInvoke(() =>
+            // A successful Shell move should have removed each original path.
+            // Preserve an unknown outcome when a path remains or cannot be
+            // checked. The Shell owns the destination name (e.g. Keep both).
+            foreach (var source in sourcesCopy)
             {
-                // Use the in-place diff refresh (not a full Reload) so the new
-                // items appear without clearing the lists — this preserves the
-                // current selection and keyboard focus and avoids the flicker of a
-                // clear-and-repopulate. A pane in search mode is patched instead
-                // (rows that moved away are dropped; a paste into the searched
-                // folder itself leaves search mode).
-                RefreshPanesAfterShellOperation(sourcesCopy, destination);
-                // The folder tree has no watcher: update the realized nodes the
-                // operation touched so moved / copied folders show up.
-                RefreshFolderTreeNodes(sourcesCopy, destination);
-                if (error is not null)
+                try
                 {
-                    SetStatus(Loc.F("Operation failed: {0}", error));
+                    File.GetAttributes(source);
+                    return false;
                 }
-                else if (aborted)
-                {
-                    SetStatus(Loc.T("Operation cancelled or incomplete"));
-                }
-            });
-        })
-        {
-            IsBackground = true,
-            Name = "tfx-file-op"
-        };
-        thread.SetApartmentState(System.Threading.ApartmentState.STA);
-        thread.Start();
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+            }
+            return true;
+        }, destructive: fromRecycleBin || move);
     }
 
     /// <summary>

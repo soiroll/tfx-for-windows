@@ -18,6 +18,7 @@ internal static class ArchiveBrowser
 
         var prefix = string.IsNullOrEmpty(innerPath) ? "" : innerPath.TrimEnd('/') + "/";
 
+        var foundFolder = prefix.Length == 0;
         var subDirs = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         var files = new List<(string Name, string EntryName, long Size, DateTime Modified)>();
 
@@ -32,6 +33,7 @@ internal static class ArchiveBrowser
                     continue;
                 }
 
+                foundFolder = true;
                 var relative = fullName[prefix.Length..];
                 if (string.IsNullOrEmpty(relative))
                 {
@@ -65,6 +67,11 @@ internal static class ArchiveBrowser
                     }
                 }
             }
+        }
+
+        if (!foundFolder)
+        {
+            throw new DirectoryNotFoundException(combined);
         }
 
         foreach (var pair in subDirs.OrderBy(p => p.Key, StringComparer.CurrentCultureIgnoreCase))

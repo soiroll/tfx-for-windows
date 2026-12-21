@@ -43,6 +43,8 @@ public partial class MainWindow
         public SemaphoreSlim PublishGate { get; } = new(1);
         public HashSet<string> PrunePaths { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> CaseOnlyRenamedPaths { get; } = new(StringComparer.Ordinal);
+        public CancellationTokenSource? PruneRead;
+        public bool PrunePending;
     }
 
     /// <summary>
@@ -744,40 +746,76 @@ public partial class MainWindow
     /// are probed (one stat per candidate), so a large result set is not
     /// re-checked wholesale.
     /// </summary>
-    private void PruneSearchResults(Pane pane, IReadOnlyCollection<string> affectedPaths)
+    private async void PruneSearchResults(Pane pane, IReadOnlyCollection<string> affectedPaths)
     {
-        if (!IsPaneInSearchMode(pane) || affectedPaths.Count == 0)
+        if (!IsPaneInSearchMode(pane) || affectedPaths.Count == 0 || _searchOrderSession is not { } session)
         {
             return;
         }
 
-        var items = ItemsOf(pane);
-        var affected = new SearchPathSet(affectedPaths);
-        if (_searchOrderSession is { } session)
-        {
-            session.PrunePaths.UnionWith(affectedPaths);
-            session.Revision++;
-        }
-        var removed = 0;
-        for (var i = items.Count - 1; i >= 0; i--)
-        {
-            var path = items[i].FullPath;
-            if (!affected.ContainsOrIsAncestorOf(path))
-            {
-                continue;
-            }
-            if (File.Exists(path) || Directory.Exists(path))
-            {
-                continue;
-            }
-            items.RemoveAt(i);
-            removed++;
-        }
+        session.PrunePaths.UnionWith(affectedPaths);
+        session.Revision++;
+        session.PrunePending = true;
+        if (session.PruneRead is not null) return;
 
-        if (removed > 0)
+        using var read = new CancellationTokenSource();
+        session.PruneRead = read;
+        try
         {
-            _subfolderSearchMatches = Math.Max(0, _subfolderSearchMatches - removed);
-            UpdateStatus();
+            while (session.PrunePending && ReferenceEquals(_searchOrderSession, session))
+            {
+                session.PrunePending = false;
+                var affected = new SearchPathSet(session.PrunePaths);
+                var items = ItemsOf(pane);
+                var candidates = items.Where(item => affected.ContainsOrIsAncestorOf(item.FullPath)).ToArray();
+                var revision = _fileMutationRevision;
+                var token = read.Token;
+                var missing = await RunListingReadAsync(pane, () =>
+                {
+                    var result = new HashSet<FileItem>();
+                    foreach (var candidate in candidates)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        try { File.GetAttributes(candidate.FullPath); }
+                        catch (FileNotFoundException) { result.Add(candidate); }
+                        catch (DirectoryNotFoundException) { result.Add(candidate); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                    return result;
+                }, token);
+                if (!ReferenceEquals(_searchOrderSession, session) || token.IsCancellationRequested) return;
+                if (revision != _fileMutationRevision)
+                {
+                    session.PrunePending = true;
+                    continue;
+                }
+
+                session.Revision++;
+                var removed = 0;
+                for (var i = items.Count - 1; i >= 0; i--)
+                {
+                    if (!missing.Contains(items[i])) continue;
+                    items.RemoveAt(i);
+                    removed++;
+                }
+                if (removed > 0)
+                {
+                    _subfolderSearchMatches = Math.Max(0, _subfolderSearchMatches - removed);
+                    UpdateStatus();
+                }
+            }
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(_searchOrderSession, session)) SetStatus(ex.Message);
+        }
+        finally
+        {
+            session.PruneRead = null;
         }
     }
 
@@ -863,13 +901,13 @@ public partial class MainWindow
     /// search mode either leaves it (the destination is the searched folder
     /// itself, so the new items must be shown) or prunes rows that moved away.
     /// </summary>
-    private void RefreshPanesAfterShellOperation(string[] sources, string destination)
+    private void RefreshPanesAfterShellOperation(string[] sources, string? destination)
     {
         foreach (var pane in new[] { Pane.Left, Pane.Right })
         {
             if (IsPaneInSearchMode(pane))
             {
-                if (FsHelpers.SamePath(destination, _subfolderSearchRoot))
+                if (destination is not null && FsHelpers.SamePath(destination, _subfolderSearchRoot))
                 {
                     LeaveSubfolderSearch();
                 }
@@ -892,6 +930,7 @@ public partial class MainWindow
     private void CancelSubfolderSearch()
     {
         _subfolderSearchCts?.Cancel();
+        _searchOrderSession?.PruneRead?.Cancel();
         _subfolderSearchCts = null;
         _subfolderSearchActive = false;
         _subfolderSearchShown = false;

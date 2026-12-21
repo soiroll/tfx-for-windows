@@ -81,8 +81,10 @@ public partial class MainWindow
     private void SeedPaneTabs(Pane pane, string fallbackPath)
     {
         var tabs = TabsOf(pane);
+        var existing = ActiveTab(pane);
         tabs.Clear();
-        tabs.Add(new PaneTab(fallbackPath));
+        tabs.Add(string.Equals(existing.Path, fallbackPath, StringComparison.OrdinalIgnoreCase)
+            ? existing : new PaneTab(fallbackPath));
         SetActiveTabIndex(pane, 0);
         RebuildTabStrip(pane);
     }
@@ -90,6 +92,7 @@ public partial class MainWindow
     private void SeedPaneTabs(Pane pane, IReadOnlyCollection<string> configuredPaths, int activeIndex, string fallbackPath)
     {
         var tabs = TabsOf(pane);
+        var existing = ActiveTab(pane);
         tabs.Clear();
 
         foreach (var path in configuredPaths)
@@ -108,6 +111,11 @@ public partial class MainWindow
         SetActiveTabIndex(pane, Math.Clamp(activeIndex, 0, tabs.Count - 1));
         var active = tabs[ActiveTabIndexOf(pane)];
         var previousPath = PathOf(pane);
+        if (string.Equals(previousPath, active.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            tabs[ActiveTabIndexOf(pane)] = existing;
+            active = existing;
+        }
         InvalidateNavigation(pane);
         SetPathOf(pane, active.Path);
 
@@ -134,36 +142,31 @@ public partial class MainWindow
 
     private async void OpenNewTab(Pane pane, string path)
     {
-        // Duplicating the current tab preserves a previously committed path.
-        // A different folder from the context menu must validate before any
-        // tab or history is changed.
-        if (!string.Equals(PathOf(pane), path, StringComparison.OrdinalIgnoreCase))
+        using var validation = new CancellationTokenSource();
+        var generation = BeginNavigationValidation(pane, validation, path);
+        var previous = ActiveTab(pane);
+        bool IsCurrent() => !validation.IsCancellationRequested && IsCurrentNavigation(pane, generation)
+            && ReferenceEquals(previous, ActiveTab(pane));
+        StagedListing? staged;
+        try
         {
-            using var validation = new CancellationTokenSource();
-            var generation = BeginNavigationValidation(pane, validation);
-            var previous = ActiveTab(pane);
-            bool IsCurrent() => !validation.IsCancellationRequested && IsCurrentNavigation(pane, generation)
-                && ReferenceEquals(previous, ActiveTab(pane));
-            bool valid;
-            try
+            do
             {
-                valid = await ValidateNavigationDestinationsAsync(validation.Token, IsCurrent, path);
+                staged = await StageNavigationAsync(pane, path, validation.Token, IsCurrent);
             }
-            finally
-            {
-                FinishNavigationValidation(pane, generation);
-            }
-            if (!valid || !IsCurrent())
-            {
-                return;
-            }
+            while (IsCurrent() && staged is not null && !IsCurrentListing(staged));
         }
+        finally
+        {
+            FinishNavigationValidation(pane, generation);
+        }
+        if (staged is null || !IsCurrent() || !IsCurrentListing(staged)) return;
 
         RememberActiveTabSelection(pane);
         var tabs = TabsOf(pane);
         var insertAt = ActiveTabIndexOf(pane) + 1;
         tabs.Insert(insertAt, new PaneTab(path));
-        ActivateTab(pane, insertAt);
+        CommitTabActivation(pane, insertAt, staged);
     }
 
     /// <summary>
@@ -192,15 +195,19 @@ public partial class MainWindow
         }
 
         var activeIndex = ActiveTabIndexOf(pane);
-        tabs.RemoveAt(index);
-        var newActive = Math.Clamp(activeIndex > index ? activeIndex - 1 : activeIndex, 0, tabs.Count - 1);
         if (index != activeIndex)
         {
+            InvalidateNavigation(pane);
+            tabs.RemoveAt(index);
+            var newActive = activeIndex > index ? activeIndex - 1 : activeIndex;
             SetActiveTabIndex(pane, newActive);
             RebuildTabStrip(pane);
             return;
         }
-        ActivateTab(pane, newActive);
+        // An explicit close must still succeed when the replacement folder is
+        // unavailable. Clear the outgoing rows and load the replacement tab.
+        tabs.RemoveAt(index);
+        CommitTabActivation(pane, Math.Min(index, tabs.Count - 1));
     }
 
     private void CloseActiveTab()
@@ -227,7 +234,7 @@ public partial class MainWindow
     /// outgoing tab's selection, points the pane path at the incoming tab, and
     /// reloads the listing restoring the remembered selection.
     /// </summary>
-    private void ActivateTab(Pane pane, int index)
+    private async void ActivateTab(Pane pane, int index)
     {
         var tabs = TabsOf(pane);
         if (index < 0 || index >= tabs.Count)
@@ -235,8 +242,36 @@ public partial class MainWindow
             return;
         }
 
-        // The listing is about to show another tab's folder.
+        var previous = ActiveTab(pane);
+        var target = tabs[index];
+        using var validation = new CancellationTokenSource();
+        var generation = BeginNavigationValidation(pane, validation, target.Path);
+        bool IsCurrent() => !validation.IsCancellationRequested && IsCurrentNavigation(pane, generation)
+            && ReferenceEquals(previous, ActiveTab(pane)) && tabs.Contains(target);
+        StagedListing? staged;
+        try
+        {
+            do
+            {
+                staged = await StageNavigationAsync(pane, target.Path, validation.Token, IsCurrent);
+            }
+            while (IsCurrent() && staged is not null && !IsCurrentListing(staged));
+        }
+        finally
+        {
+            FinishNavigationValidation(pane, generation);
+        }
+        if (staged is null || !IsCurrent() || !IsCurrentListing(staged)) return;
+
+        RememberActiveTabSelection(pane);
+        CommitTabActivation(pane, tabs.IndexOf(target), staged);
+    }
+
+    private void CommitTabActivation(Pane pane, int index, StagedListing? staged = null)
+    {
+        var tabs = TabsOf(pane);
         InvalidateNavigation(pane);
+        InvalidateListing(pane);
         if (pane == ActivePane)
         {
             ResetTypeAhead();
@@ -249,7 +284,15 @@ public partial class MainWindow
         ClearListing(pane);
 
         var grid = GridOf(pane);
-        Reload(grid, tab.SelectedName ?? "..");
+        if (staged is null)
+        {
+            Reload(grid, tab.SelectedName ?? "..");
+        }
+        else
+        {
+            SetPendingSelectionName(pane, tab.SelectedName ?? "..");
+            ApplyLoadedListing(grid, pane, tab.Path, staged.Items, staged.HiddenCount);
+        }
         UpdatePathText();
         if (pane == ActivePane)
         {
@@ -372,6 +415,10 @@ public partial class MainWindow
             {
                 RememberActiveTabSelection(pane);
                 ActivateTab(pane, index);
+            }
+            else
+            {
+                InvalidateNavigation(pane);
             }
             UpdateActivePane(GridOf(pane));
         };
