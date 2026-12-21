@@ -60,7 +60,7 @@ public partial class MainWindow
         }
         LeftPaneBorder.Background = grid == LeftGrid ? _activeBrush : _inactiveBrush;
         RightPaneBorder.Background = grid == RightGrid ? _activeBrush : _inactiveBrush;
-        UpdatePaneLayout();
+        UpdatePaneBorderColors();
         if (paneChanged && IsQuickPreviewOpen)
         {
             // The panel shows the previous pane's item; commands now target the
@@ -87,18 +87,7 @@ public partial class MainWindow
         var previewVisible = PreviewHost.Visibility == Visibility.Visible;
         var terminalVisible = TerminalHost.Visibility == Visibility.Visible;
 
-        var focusBrush = (Brush)FindResource("TfxFocusBorder");
-        var defaultBrush = (Brush)FindResource("TfxBorder");
-        var leftActive = _activeGrid == LeftGrid;
-        var rightmostActive = splitVisible ? !leftActive : leftActive;
-
-        // Each interior vertical edge belongs to a single divider. Its color
-        // follows the adjoining active file pane, completing that pane's frame.
-        LeftPaneBorder.BorderBrush = leftActive ? focusBrush : defaultBrush;
-        RightPaneBorder.BorderBrush = leftActive ? defaultBrush : focusBrush;
-        SidebarDivider.Background = leftActive ? focusBrush : defaultBrush;
-        PaneDivider.Background = focusBrush;
-        PreviewDivider.Background = rightmostActive ? focusBrush : defaultBrush;
+        UpdatePaneBorderColors();
 
         LeftPaneBorder.BorderThickness = new Thickness(sidebarVisible ? 0 : thickness, thickness,
             splitVisible || previewVisible ? 0 : thickness, thickness);
@@ -123,6 +112,21 @@ public partial class MainWindow
         const double terminalDragBottom = 4;
         TerminalSplitter.Height = terminalDragTop + terminalDragBottom;
         TerminalSplitter.Margin = new Thickness(0, -terminalDragTop, 0, -terminalDragBottom);
+    }
+
+    private void UpdatePaneBorderColors()
+    {
+        var focusBrush = (Brush)FindResource("TfxFocusBorder");
+        var defaultBrush = (Brush)FindResource("TfxBorder");
+        var leftActive = _activeGrid == LeftGrid;
+        var rightmostActive = RightPaneBorder.Visibility == Visibility.Visible ? !leftActive : leftActive;
+
+        // Each interior divider completes the frame of the adjoining active pane.
+        LeftPaneBorder.BorderBrush = leftActive ? focusBrush : defaultBrush;
+        RightPaneBorder.BorderBrush = leftActive ? defaultBrush : focusBrush;
+        SidebarDivider.Background = leftActive ? focusBrush : defaultBrush;
+        PaneDivider.Background = focusBrush;
+        PreviewDivider.Background = rightmostActive ? focusBrush : defaultBrush;
     }
 
     private static void SetVerticalDivider(ColumnDefinition column, GridSplitter splitter,
@@ -152,6 +156,23 @@ public partial class MainWindow
             SchedulePreviewUpdate(SelectedItems(grid));
             UpdateStatus();
         }
+    }
+
+    private void FileGrid_RequestBringIntoView(object sender, RequestBringIntoViewEventArgs e)
+    {
+        if (sender is not DataGrid { IsReadOnly: true } grid
+            || e.TargetObject is not DependencyObject target
+            || FindVisualAncestor<DataGridCell>(target) is not { } cell
+            || FindVisualAncestor<DataGridRow>(cell) is not { } row
+            || FindVisualChild<ScrollViewer>(grid) is not { } viewer)
+        {
+            return;
+        }
+
+        // Keep the current horizontal viewport while allowing the row to scroll vertically.
+        var x = viewer.TranslatePoint(new Point(viewer.ActualWidth / 2, 0), row).X;
+        e.Handled = true;
+        row.BringIntoView(new Rect(x, 0, 1, row.ActualHeight));
     }
 
     private void Grid_MouseDoubleClick(object sender, MouseButtonEventArgs e)

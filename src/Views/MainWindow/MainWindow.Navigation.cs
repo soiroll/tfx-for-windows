@@ -574,7 +574,7 @@ public partial class MainWindow
         grid.UpdateLayout();
         if (grid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row)
         {
-            if (FocusFileNameCell(grid, row, item))
+            if (FocusCurrentFileCell(grid, row, item))
             {
                 return;
             }
@@ -586,11 +586,14 @@ public partial class MainWindow
         FocusElement(grid);
     }
 
-    private bool FocusFileNameCell(DataGrid grid, DataGridRow row, FileItem item)
+    private bool FocusCurrentFileCell(DataGrid grid, DataGridRow row, FileItem item)
     {
-        var nameColumn = grid == LeftGrid ? LeftNameColumn : RightNameColumn;
-        grid.CurrentCell = new DataGridCellInfo(item, nameColumn);
-        grid.ScrollIntoView(item, nameColumn);
+        var column = grid.CurrentCell.Column;
+        if (column is null || column.Visibility != Visibility.Visible)
+        {
+            return false;
+        }
+
         row.ApplyTemplate();
 
         var presenter = FindVisualChild<DataGridCellsPresenter>(row);
@@ -600,11 +603,12 @@ public partial class MainWindow
             presenter = FindVisualChild<DataGridCellsPresenter>(row);
         }
 
-        if (presenter?.ItemContainerGenerator.ContainerFromIndex(nameColumn.DisplayIndex) is not DataGridCell cell)
+        if (presenter?.ItemContainerGenerator.ContainerFromIndex(grid.Columns.IndexOf(column)) is not DataGridCell cell)
         {
             return false;
         }
 
+        grid.CurrentCell = new DataGridCellInfo(item, column);
         cell.IsSelected = true;
         FocusElement(cell);
         return Keyboard.FocusedElement == cell;

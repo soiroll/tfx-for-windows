@@ -28,6 +28,7 @@
             <Setter Property="CanUserResizeColumns" Value="True" />
             <Setter Property="MinColumnWidth" Value="12" />
             <Setter Property="BorderThickness" Value="0" />
+            <EventSetter Event="RequestBringIntoView" Handler="FileGrid_RequestBringIntoView" />
         </Style>
         <Style x:Key="PaneSplitter" TargetType="GridSplitter">
             <Setter Property="Background" Value="{DynamicResource TfxHitSurface}" />
