@@ -34,6 +34,10 @@ public partial class MainWindow
         if (sender is ListBox lb)
         {
             UpdateActivePane(SideOf(lb));
+            if (!_syncingSelection)
+            {
+                ResumeListingPreview();
+            }
         }
     }
 
@@ -102,6 +106,7 @@ public partial class MainWindow
 
         UpdateActivePane(SideOf(lb));
         SyncIconSelectionToGrid(lb);
+        ResumeListingPreview();
         lb.ContextMenu = BuildGridContextMenu(SideOf(lb));
 
         // Prime a possible right-button drag (mirror of Grid_PreviewMouseRightButtonDown).
@@ -138,6 +143,7 @@ public partial class MainWindow
             return;
         }
 
+        ResumeListingPreview();
         if (item.IsParent)
         {
             return;

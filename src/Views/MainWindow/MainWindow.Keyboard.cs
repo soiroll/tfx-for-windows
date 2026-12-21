@@ -632,6 +632,7 @@ public partial class MainWindow
         var grid = GridOf(pane);
         var iconView = IconViewOf(pane);
         UpdateActivePane(grid);
+        ResumeListingPreview();
 
         // Ensure something is selected so Up / Down have a starting point.
         if (_settings.ViewMode == ViewMode.Icons)

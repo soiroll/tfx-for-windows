@@ -53,6 +53,7 @@ public partial class MainWindow
             return;
         }
 
+        ResumeListingPreview();
         if (item.IsParent)
         {
             return;

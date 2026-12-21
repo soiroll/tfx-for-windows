@@ -92,6 +92,7 @@ public partial class MainWindow
         }
 
         UpdateActivePane(grid);
+        ResumeListingPreview();
         grid.ContextMenu = BuildGridContextMenu(grid);
 
         // Prime a possible right-button drag. The actual DoDragDrop call is

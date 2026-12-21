@@ -140,7 +140,7 @@ public partial class MainWindow : Window
     private void EnsureInitialLeftFocus()
     {
         // Don't fight the user — if they already moved focus elsewhere, stop.
-        if (_activeGrid != LeftGrid || IsFocusInTerminal())
+        if (_activeGrid != LeftGrid || IsFocusInTerminal() || _treePreviewPath is not null)
         {
             return;
         }

@@ -88,13 +88,35 @@ public partial class MainWindow
     private Task<bool>? _webViewInitTask;
     private DispatcherTimer? _previewDebounceTimer;
     private IReadOnlyList<FileItem> _pendingPreviewSelection = Array.Empty<FileItem>();
+    private string? _treePreviewPath;
 
     private void SchedulePreviewUpdate(FileItem? item) =>
         SchedulePreviewUpdate(item is null ? Array.Empty<FileItem>() : new[] { item });
 
     private void SchedulePreviewUpdate(IEnumerable<FileItem> selection)
     {
+        _treePreviewPath = null;
         _pendingPreviewSelection = selection.Where(i => !i.IsParent).ToArray();
+        SchedulePendingPreview();
+    }
+
+    private void ScheduleTreePreview(string path)
+    {
+        _treePreviewPath = path;
+        _pendingPreviewSelection = Array.Empty<FileItem>();
+        SchedulePendingPreview();
+    }
+
+    private void ResumeListingPreview()
+    {
+        if (_treePreviewPath is not null)
+        {
+            SchedulePreviewUpdate(ActiveSelectedItems());
+        }
+    }
+
+    private void SchedulePendingPreview()
+    {
         // Immediately, not after the debounce: the quick preview must not keep
         // showing the old item while the selection has already moved on.
         CloseQuickPreviewIfSelectionMoved(_pendingPreviewSelection);
@@ -113,7 +135,7 @@ public partial class MainWindow
             _previewDebounceTimer.Tick += (_, _) =>
             {
                 _previewDebounceTimer!.Stop();
-                UpdatePreview(_pendingPreviewSelection);
+                UpdatePreview(_pendingPreviewSelection, treeFolderPath: _treePreviewPath);
             };
         }
         _previewDebounceTimer.Stop();
@@ -128,7 +150,8 @@ public partial class MainWindow
             AutoDetectRenderer: _settings.AutoDetectPdfRenderer,
             AllowShellThumbnailGenerate: _settings.AllowShellPdfThumbnail));
 
-    private async void UpdatePreview(IReadOnlyList<FileItem> selection, bool allowExternalImages = false)
+    private async void UpdatePreview(IReadOnlyList<FileItem> selection, bool allowExternalImages = false,
+        string? treeFolderPath = null)
     {
         _previewDebounceTimer?.Stop();
         if (PreviewHost.Visibility != Visibility.Visible)
@@ -149,6 +172,46 @@ public partial class MainWindow
         ImagePreview.Source = null;
         HideHtmlPreview();
         HideCsvPreview();
+
+        if (treeFolderPath is not null)
+        {
+            _previewItem = null;
+            UpdateRenderedToggleVisibility(null);
+            InfoPreview.Text = treeFolderPath;
+            try
+            {
+                // Tree nodes carry only paths. Read the same folder metadata as
+                // listing rows without blocking the dispatcher on slow drives.
+                var folder = await Task.Run(() =>
+                {
+                    var directory = new DirectoryInfo(treeFolderPath);
+                    if (!directory.Exists)
+                    {
+                        throw new DirectoryNotFoundException(Loc.F("Folder not found: {0}", treeFolderPath));
+                    }
+                    token.ThrowIfCancellationRequested();
+                    return FileItem.FromDirectory(directory, loadSmallIcon: false,
+                        loadLargeIcon: false, includeOwner: true);
+                }, token);
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+                selection = new[] { folder };
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+                }
+                return;
+            }
+        }
 
         if (selection.Count == 0)
         {
@@ -882,7 +945,8 @@ img { max-width:100%; }
         {
             // The selection may have changed while hidden (including a pane
             // switch), so read the live selection instead of the last render.
-            UpdatePreview(ActiveSelectedItems().Where(i => !i.IsParent).ToArray());
+            UpdatePreview(ActiveSelectedItems().Where(i => !i.IsParent).ToArray(),
+                treeFolderPath: _treePreviewPath);
         }
         else
         {

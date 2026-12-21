@@ -287,7 +287,8 @@ public partial class MainWindow
             _treeClickNavigationPath = path;
             var grid = _activeGrid;
             var pane = PaneOf(grid);
-            var navigation = NavigateAsync(grid, path, true);
+            ScheduleTreePreview(path);
+            var navigation = NavigateAsync(grid, path, true, fromFolderTree: true);
             var navigationGeneration = _navigationGenerations.GetValueOrDefault(pane);
             if (!await navigation && _activeGrid == grid &&
                 IsCurrentNavigation(pane, navigationGeneration) &&
@@ -297,6 +298,7 @@ public partial class MainWindow
                 // vanished. A newer navigation or collapse takes precedence.
                 _lastFolderTreeSyncPath = null;
                 _treeClickNavigationPath = GetCurrentPath(grid);
+                ResumeListingPreview();
                 QueueFolderTreeSyncToActivePane();
             }
         }
@@ -316,9 +318,9 @@ public partial class MainWindow
     /// </remarks>
     private void FolderTree_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount != 2)
+        if (e.ClickCount > 2)
         {
-            return; // single click: leave selection / navigation to the defaults
+            return;
         }
 
         var node = e.OriginalSource as DependencyObject;
@@ -330,8 +332,19 @@ public partial class MainWindow
                 return;
             }
 
-            if (node is TreeViewItem item && item.Tag is string)
+            if (node is TreeViewItem item && item.Tag is string path)
             {
+                if (e.ClickCount == 1)
+                {
+                    // Selecting the current row again does not raise
+                    // SelectedItemChanged (it may have been selected by a reveal).
+                    if (item.IsSelected)
+                    {
+                        ScheduleTreePreview(path);
+                    }
+                    return;
+                }
+
                 // Only toggle nodes that actually have subfolders.
                 if (item.Items.Count > 0)
                 {

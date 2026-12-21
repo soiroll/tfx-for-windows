@@ -44,6 +44,10 @@ public partial class MainWindow
         if (sender is DataGrid grid)
         {
             UpdateActivePane(grid);
+            if (!_syncingSelection)
+            {
+                ResumeListingPreview();
+            }
         }
     }
 

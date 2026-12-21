@@ -101,7 +101,7 @@ public partial class MainWindow
 
     private async Task<bool> NavigateAsync(DataGrid grid, string path, bool pushHistory,
         string? selectName = "..", Action<PaneTab, string>? updateHistory = null, bool reloadSamePath = true,
-        Func<bool>? isStillCurrent = null)
+        Func<bool>? isStillCurrent = null, bool fromFolderTree = false)
     {
         var pane = PaneOf(grid);
         using var validation = new CancellationTokenSource();
@@ -146,12 +146,12 @@ public partial class MainWindow
             tab.Forward.Clear();
         }
         updateHistory?.Invoke(tab, current);
-        CommitNavigation(grid, path, selectName);
+        CommitNavigation(grid, path, selectName, fromFolderTree);
         return true;
     }
 
     // Startup already validates its paths before seeding tabs.
-    private void CommitNavigation(DataGrid grid, string path, string? selectName = "..")
+    private void CommitNavigation(DataGrid grid, string path, string? selectName = "..", bool fromFolderTree = false)
     {
         var pane = PaneOf(grid);
         InvalidateNavigation(pane);
@@ -160,6 +160,10 @@ public partial class MainWindow
         {
             ResetTypeAhead();
             CloseQuickPreview();
+            if (!fromFolderTree && !pathChanged)
+            {
+                ResumeListingPreview();
+            }
         }
         var tab = ActiveTab(pane);
         tab.Path = path;
@@ -168,7 +172,7 @@ public partial class MainWindow
         {
             tab.SelectedName = selectName;
             SetPendingRename(pane, false);
-            ClearListing(pane);
+            ClearListing(pane, preserveTreePreview: fromFolderTree);
         }
         RebuildTabStrip(pane);
 
@@ -187,7 +191,7 @@ public partial class MainWindow
 
     // A committed path/tab change must not leave the previous rows actionable.
     // Same-folder reloads can keep their rows while refreshing the metadata.
-    private void ClearListing(Pane pane)
+    private void ClearListing(Pane pane, bool preserveTreePreview = false)
     {
         if (IsPaneInSearchMode(pane))
         {
@@ -234,7 +238,10 @@ public partial class MainWindow
         {
             _listingAnchorIndex = -1;
             _listingLeadIndex = -1;
-            SchedulePreviewUpdate(Array.Empty<FileItem>());
+            if (!preserveTreePreview || _treePreviewPath is null)
+            {
+                SchedulePreviewUpdate(Array.Empty<FileItem>());
+            }
         }
         UpdateStatus();
     }
@@ -249,7 +256,7 @@ public partial class MainWindow
         // pane leaves search mode (status summary, search box) at the same time.
         if (_subfolderSearchShown && pane == _subfolderSearchPane)
         {
-            ClearListing(pane);
+            ClearListing(pane, preserveTreePreview: _treePreviewPath is not null);
         }
         // A same-folder refresh keeps its rows. Navigation and tab switching
         // clear their old rows when committing the new path.
@@ -283,7 +290,7 @@ public partial class MainWindow
             // and invalidate the view once per row.
             _hiddenCounts[pane] = (path, hiddenCount);
             var syncing = _syncingSelection;
-            _syncingSelection = syncing || pane != ActivePane;
+            _syncingSelection = syncing || pane != ActivePane || _treePreviewPath is not null;
             try
             {
                 target.ReplaceAll(items);
@@ -317,12 +324,12 @@ public partial class MainWindow
             if (!_initialLeftFocusDone && grid == LeftGrid && grid.Items.Count > 0)
             {
                 _initialLeftFocusDone = true;
-                if (grid.SelectedItem is null)
+                if (grid.SelectedItem is null && (pane != ActivePane || _treePreviewPath is null))
                 {
                     SetPendingSelectionName(pane, ((FileItem)grid.Items[0]).Name);
                     ApplyPendingSelection(grid, pane);
                 }
-                if (pane == ActivePane && !IsFocusInTerminal())
+                if (pane == ActivePane && !IsFocusInTerminal() && _treePreviewPath is null)
                 {
                     FocusPane(Pane.Left);
                 }
@@ -456,6 +463,12 @@ public partial class MainWindow
             }
             else
             {
+                // The rows restored after loading are a programmatic selection.
+                // A newer, explicit tree selection still owns the preview.
+                if (_treePreviewPath is not null)
+                {
+                    return;
+                }
                 if (!IsFocusInTerminal())
                 {
                     FocusSelectedListingItem(grid, iconView, item);
