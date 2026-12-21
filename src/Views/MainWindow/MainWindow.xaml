@@ -66,6 +66,11 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="FileGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+            <Setter Property="CanUserResizeColumns" Value="True" />
+            <Setter Property="MinColumnWidth" Value="12" />
+            <Setter Property="ColumnHeaderStyle" Value="{StaticResource FileColumnHeader}" />
+        </Style>
         <Style x:Key="ListingCellText" TargetType="TextBlock">
             <Setter Property="Margin" Value="0,0,12,0" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -372,7 +377,7 @@
                                    Margin="6,3" TextWrapping="Wrap"
                                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         <Grid>
-                        <DataGrid x:Name="LeftGrid" ItemsSource="{Binding LeftItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" CanUserResizeColumns="True" MinColumnWidth="12" ColumnHeaderStyle="{StaticResource FileColumnHeader}">
+                        <DataGrid x:Name="LeftGrid" ItemsSource="{Binding LeftItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" Style="{StaticResource FileGrid}">
                             <DataGrid.Columns>
                                 <DataGridTemplateColumn x:Name="LeftNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True">
                                     <DataGridTemplateColumn.CellTemplate>
@@ -468,7 +473,7 @@
                                    Margin="6,3" TextWrapping="Wrap"
                                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                         <Grid>
-                        <DataGrid x:Name="RightGrid" ItemsSource="{Binding RightItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" CanUserResizeColumns="True" MinColumnWidth="12" ColumnHeaderStyle="{StaticResource FileColumnHeader}">
+                        <DataGrid x:Name="RightGrid" ItemsSource="{Binding RightItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" Style="{StaticResource FileGrid}">
                             <DataGrid.Columns>
                                 <DataGridTemplateColumn x:Name="RightNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True">
                                     <DataGridTemplateColumn.CellTemplate>

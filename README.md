@@ -167,7 +167,7 @@ Each pane has its own address bar.
 
 ## View modes
 
-- **Details** - DataGrid with sortable columns: Name, Date modified, Type, Size, Date created, Owner, Attribute. Inline rename (`F2`) is available here. The Size column is right-aligned, text columns keep a small right-side gap, and only the Name column can be resized directly with the mouse. Visible columns and order are configured from the **Columns** popup.
+- **Details** - DataGrid with sortable columns: Name, Date modified, Type, Size, Date created, Owner, Attribute. Inline rename (`F2`) is available here. The Size column is right-aligned, text columns keep a small right-side gap, and all columns can be resized directly with the mouse. Visible columns and order are configured from the **Columns** popup.
 - **Icons** - WrapPanel of 32x32 shell icons with file names. Same selection / drag-drop / right-click behaviors as Details mode.
 
 Toggle modes from the toolbar's view-mode button. The choice is remembered.
