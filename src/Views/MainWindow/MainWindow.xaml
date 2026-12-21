@@ -24,52 +24,9 @@
         SizeChanged="Window_SizeChanged"
         Closing="Window_Closing">
     <Window.Resources>
-        <Style x:Key="FileColumnResizeGrip" TargetType="Thumb">
-            <Setter Property="Width" Value="5" />
-            <Setter Property="Cursor" Value="SizeWE" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Thumb">
-                        <Border Background="Transparent" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="FileColumnHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="DataGridColumnHeader">
-                        <Grid>
-                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" ClipToBounds="True" />
-                                    <Path x:Name="SortArrow" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Fill="{TemplateBinding Foreground}" Data="M 0 4 L 4 0 L 8 4 Z" Visibility="Collapsed" />
-                                </Grid>
-                            </Border>
-                            <Thumb x:Name="PART_LeftHeaderGripper" Style="{StaticResource FileColumnResizeGrip}" HorizontalAlignment="Left" />
-                            <Thumb x:Name="PART_RightHeaderGripper" Style="{StaticResource FileColumnResizeGrip}" HorizontalAlignment="Right" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="SortDirection" Value="Ascending">
-                                <Setter TargetName="SortArrow" Property="Visibility" Value="Visible" />
-                            </Trigger>
-                            <Trigger Property="SortDirection" Value="Descending">
-                                <Setter TargetName="SortArrow" Property="Visibility" Value="Visible" />
-                                <Setter TargetName="SortArrow" Property="Data" Value="M 0 0 L 4 4 L 8 0 Z" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <Style x:Key="FileGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
             <Setter Property="CanUserResizeColumns" Value="True" />
             <Setter Property="MinColumnWidth" Value="12" />
-            <Setter Property="ColumnHeaderStyle" Value="{StaticResource FileColumnHeader}" />
         </Style>
         <Style x:Key="ListingCellText" TargetType="TextBlock">
             <Setter Property="Margin" Value="0,0,12,0" />
