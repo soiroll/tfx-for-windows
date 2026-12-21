@@ -4,7 +4,7 @@
 
 ### Performance and responsiveness
 
-- Folder navigation validates the destination in the background. The latest request wins, and history is updated only when the destination is valid. Back and Forward validate saved paths when used, so an offline previous folder does not delay a new navigation.
+- Folder navigation loads the destination listing in the background before committing the path and history. The latest request wins, and a failed load preserves the previous path, rows and history. Back and Forward validate saved paths when used, so an offline previous folder does not delay a new navigation.
 - Directory reloads and recursive search invalidate older listing results. Automatic refresh coalesces file-system notifications and retains a pending refresh while another load or an editing operation is in progress.
 - Folder-tree reveal and manual expansion share background directory enumeration. Unchanged child sequences avoid rebuilding the tree, and surviving nodes retain their expansion state.
 - Recursive search creates one row per match, reuses batch and file-type metadata, and updates the item count without scanning the entire result set. Incremental selection and result display are preserved.
@@ -16,9 +16,10 @@
 - Git approval discovery shares one storage-directory validation across a lexical ancestor search and runs off the UI thread. Each approval record is still checked individually and persistent approval is read again immediately before Git starts.
 - Recursive search with an active column sort now sorts new batches and merges them with published results on a worker. Column changes reorder the current result set in the background while preserving incremental display, selection and scroll position.
 - A new listing cancels superseded background directory refreshes, avoiding unnecessary enumeration and row construction after navigation or search.
-- Superseded folder validation cancels queued work. A committed path or tab change clears the previous listing and selection before loading the new rows, preventing stale file operations if loading is slow or fails. Archive navigation also validates the ZIP directory and requested internal folder before changing history.
+- Superseded folder navigation cancels queued work. Directory reads have a per-pane concurrency limit. The pending destination is displayed separately from the committed path; successful navigation replaces the old selection and listing in the same dispatcher turn. Archive navigation rejects missing internal folders before changing history.
 - Directory enumeration errors are reported on explicit reload. An incomplete automatic refresh preserves existing rows instead of interpreting an unreadable directory as empty.
 - Terminal folder synchronization identifies each shell response and ties it to the initiating pane, tab, shell session and navigation generation. Process discovery and directory checks run in the background, and a superseding movement or genuine terminal input cancels the synchronization.
+- File copy, move, delete, rename and shortcut operations are tracked as independent bounded jobs. The Windows Shell continues to handle transfers, collision prompts, progress and cancellation. Conflicting or excessive requests are rejected, and closing the window waits for accepted operations to finish.
 - The user-command approval menu computes only revocation keys and counts duplicate names once, avoiding full command fingerprint calculations and repeated scans on opening a file context menu.
 - Performance logging reports the UI-thread snapshot time separately when publishing sorted recursive search results.
 
