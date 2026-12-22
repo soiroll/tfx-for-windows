@@ -263,7 +263,7 @@ public partial class MainWindow
             // Refresh after an external drop. An internal file job refreshes
             // its affected panes when the actual operation finishes.
             var dragged = _pendingFileDragPaths;
-            foreach (var pane in new[] { Pane.Left, Pane.Right })
+            foreach (var pane in VisiblePanes)
             {
                 if (IsPaneInSearchMode(pane))
                 {

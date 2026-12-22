@@ -287,7 +287,12 @@ public partial class MainWindow
     }
 
     private (Canvas? Overlay, Border? Border) GetSelectionOverlay(FrameworkElement source) =>
-        SideOf(source) == LeftGrid
-            ? (LeftSelectionOverlay, LeftSelectionRect)
-            : (RightSelectionOverlay, RightSelectionRect);
+        PaneOf(SideOf(source)) switch
+        {
+            Pane.Left => (LeftSelectionOverlay, LeftSelectionRect),
+            Pane.Right => (RightSelectionOverlay, RightSelectionRect),
+            Pane.BottomLeft => (BottomLeftSelectionOverlay, BottomLeftSelectionRect),
+            Pane.BottomRight => (BottomRightSelectionOverlay, BottomRightSelectionRect),
+            _ => (null, null)
+        };
 }

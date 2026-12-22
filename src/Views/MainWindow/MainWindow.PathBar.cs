@@ -12,14 +12,10 @@ public partial class MainWindow
 
     private void UpdatePathText()
     {
-        if (!LeftPathBar.IsEditing)
+        foreach (var pane in AllPanes)
         {
-            LeftPathBar.Path = _leftPath;
-        }
-
-        if (!RightPathBar.IsEditing)
-        {
-            RightPathBar.Path = _rightPath;
+            var pathBar = PathBarOf(pane);
+            if (!pathBar.IsEditing) pathBar.Path = PathOf(pane);
         }
 
         var prefix = string.IsNullOrEmpty(_appVersion) ? "tfx" : $"tfx {_appVersion}";
@@ -34,11 +30,24 @@ public partial class MainWindow
         ForwardButton.IsEnabled = tab.Forward.Count > 0;
     }
 
-    private PathBar GetActivePathBar() => _activeGrid == LeftGrid ? LeftPathBar : RightPathBar;
+    private PathBar PathBarOf(Pane pane) => pane switch
+    {
+        Pane.Left => LeftPathBar,
+        Pane.Right => RightPathBar,
+        Pane.BottomLeft => BottomLeftPathBar,
+        Pane.BottomRight => BottomRightPathBar,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
+
+    private PathBar GetActivePathBar() => PathBarOf(ActivePane);
 
     private void LeftPathBar_PathRequested(object? sender, string path) => HandlePathRequest(LeftGrid, path);
 
     private void RightPathBar_PathRequested(object? sender, string path) => HandlePathRequest(RightGrid, path);
+
+    private void BottomLeftPathBar_PathRequested(object? sender, string path) => HandlePathRequest(GridOf(Pane.BottomLeft), path);
+
+    private void BottomRightPathBar_PathRequested(object? sender, string path) => HandlePathRequest(GridOf(Pane.BottomRight), path);
 
     private void HandlePathRequest(DataGrid grid, string requested)
     {

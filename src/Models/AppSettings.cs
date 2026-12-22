@@ -12,8 +12,11 @@ public sealed class AppSettings
 
     public string LeftPath { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     public string RightPath { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    public string BottomLeftPath { get; set; } = "";
+    public string BottomRightPath { get; set; } = "";
     public string ActivePane { get; set; } = "Left";
     public bool ShowSplit { get; set; } = true;
+    public bool ShowHorizontalSplit { get; set; }
     public bool ShowPreview { get; set; } = true;
     public bool ShowFolderTree { get; set; } = true;
     public bool ShowHidden { get; set; }
@@ -27,6 +30,7 @@ public sealed class AppSettings
     public double SidebarWidth { get; set; } = 260;
     public double PreviewWidth { get; set; } = 320;
     public double LeftPaneRatio { get; set; } = 0.5;
+    public double TopPaneRatio { get; set; } = 0.5;
     // Legacy per-pane tab fields. They are retained for JSON compatibility but
     // ignored by the app; tab layout is session-local and is not restored.
     public List<string> LeftTabs { get; set; } = [];

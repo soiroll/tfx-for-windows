@@ -59,6 +59,8 @@ internal static class Loc
         ["Toggle folder tree ({0})"] = "フォルダーツリー切替 ({0})",
         ["Collapse all folders ({0})"] = "フォルダーをすべて閉じる ({0})",
         ["Toggle split pane ({0})"] = "分割表示切替 ({0})",
+        ["Toggle vertical split ({0})"] = "垂直分割切替 ({0})",
+        ["Toggle horizontal split ({0})"] = "水平分割切替 ({0})",
         ["Swap left and right panes ({0})"] = "左右ペインを入れ替え ({0})",
         ["Show rendered Markdown / HTML"] = "Markdown / HTML をレンダリング表示",
         ["Show source"] = "ソースを表示",

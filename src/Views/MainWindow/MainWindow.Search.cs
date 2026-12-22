@@ -111,8 +111,7 @@ public partial class MainWindow
             {
                 // No search on screen: Esc just clears the box and refreshes.
                 SearchBox.Text = "";
-                Reload(LeftGrid);
-                Reload(RightGrid);
+                foreach (var pane in VisiblePanes) Reload(GridOf(pane));
             }
             FocusActiveListing();
             e.Handled = true;
@@ -122,8 +121,7 @@ public partial class MainWindow
             var query = SearchBox.Text.Trim();
             if (string.IsNullOrEmpty(query))
             {
-                Reload(LeftGrid);
-                Reload(RightGrid);
+                foreach (var pane in VisiblePanes) Reload(GridOf(pane));
             }
             else
             {
@@ -903,7 +901,7 @@ public partial class MainWindow
     /// </summary>
     private void RefreshPanesAfterShellOperation(string[] sources, string? destination)
     {
-        foreach (var pane in new[] { Pane.Left, Pane.Right })
+        foreach (var pane in VisiblePanes)
         {
             if (IsPaneInSearchMode(pane))
             {

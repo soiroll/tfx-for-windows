@@ -8,31 +8,20 @@ namespace Tfx;
 public partial class MainWindow
 {
     // Per-pane cached Git state.
-    private string? _leftGitRoot;
-    private string? _rightGitRoot;
-    private GitWorkingCopyStatus? _leftGitStatus;
-    private GitWorkingCopyStatus? _rightGitStatus;
-    private CancellationTokenSource? _leftGitCts;
-    private CancellationTokenSource? _rightGitCts;
+    private readonly string?[] _paneGitRoot = new string?[4];
+    private readonly GitWorkingCopyStatus?[] _paneGitStatus = new GitWorkingCopyStatus?[4];
+    private readonly CancellationTokenSource?[] _paneGitCts = new CancellationTokenSource?[4];
     private readonly Dictionary<string, GitTrustSnapshot> _gitApprovals = new(StringComparer.Ordinal);
     private readonly object _gitApprovalLock = new();
     private readonly Dictionary<string, GitTrustSnapshot> _blockedPersistentRoots = new(StringComparer.Ordinal);
 
-    private string? GetGitRoot(Pane pane) => pane == Pane.Left ? _leftGitRoot : _rightGitRoot;
-    private GitWorkingCopyStatus? GetGitStatus(Pane pane) => pane == Pane.Left ? _leftGitStatus : _rightGitStatus;
+    private string? GetGitRoot(Pane pane) => _paneGitRoot[(int)pane];
+    private GitWorkingCopyStatus? GetGitStatus(Pane pane) => _paneGitStatus[(int)pane];
 
     private void SetGitState(Pane pane, string? root, GitWorkingCopyStatus? status)
     {
-        if (pane == Pane.Left)
-        {
-            _leftGitRoot = root;
-            _leftGitStatus = status;
-        }
-        else
-        {
-            _rightGitRoot = root;
-            _rightGitStatus = status;
-        }
+        _paneGitRoot[(int)pane] = root;
+        _paneGitStatus[(int)pane] = status;
     }
 
     /// <summary>
@@ -148,8 +137,7 @@ public partial class MainWindow
         {
             SetColumnVisibleInternal(gitColumn, true);
         }
-        RefreshGitStatusForPane(Pane.Left);
-        RefreshGitStatusForPane(Pane.Right);
+        foreach (var visiblePane in VisiblePanes) RefreshGitStatusForPane(visiblePane);
     }
 
     private void ShowGitApprovalError(string message)
@@ -183,8 +171,7 @@ public partial class MainWindow
                 _blockedPersistentRoots.Remove(approval.Root);
             }
         }
-        RefreshGitStatusForPane(Pane.Left);
-        RefreshGitStatusForPane(Pane.Right);
+        foreach (var pane in AllPanes) RefreshGitStatusForPane(pane);
     }
 
     private async Task FetchGitStatusAsync(Pane pane)
@@ -198,12 +185,11 @@ public partial class MainWindow
         // re-navigation may have disposed `cts` — reading cts.Token at that
         // point throws ObjectDisposedException into an unobserved task.
         var token = cts.Token;
-        if (pane == Pane.Left) _leftGitCts = cts;
-        else _rightGitCts = cts;
+        _paneGitCts[(int)pane] = cts;
 
         // Keep the existing watcher while navigating inside its repository.
         // An unrelated repository must not keep scheduling badge refreshes.
-        var watcher = pane == Pane.Left ? _leftGitWatcher : _rightGitWatcher;
+        var watcher = _paneGitWatcher[(int)pane];
         if (watcher is not null && (string.IsNullOrEmpty(path) || ArchivePath.Contains(path)
             || MakeRelativeForGit(watcher.Path, path) is null))
         {
@@ -297,11 +283,10 @@ public partial class MainWindow
 
     private void CancelGitFetch(Pane pane)
     {
-        var existing = pane == Pane.Left ? _leftGitCts : _rightGitCts;
+        var existing = _paneGitCts[(int)pane];
         existing?.Cancel();
         existing?.Dispose();
-        if (pane == Pane.Left) _leftGitCts = null;
-        else _rightGitCts = null;
+        _paneGitCts[(int)pane] = null;
     }
 
     /// <summary>
@@ -430,8 +415,7 @@ public partial class MainWindow
 
     private void UpdateGitBranchText()
     {
-        UpdatePaneFooter(Pane.Left);
-        UpdatePaneFooter(Pane.Right);
+        foreach (var pane in AllPanes) UpdatePaneFooter(pane);
     }
 
     // ---- Git-root watcher: refresh badges on repo-wide changes ----
@@ -447,39 +431,30 @@ public partial class MainWindow
     private static readonly TimeSpan GitWatchDebounce = TimeSpan.FromMilliseconds(500);
     private const long GitWatchMaxWaitMs = 2000;
 
-    private FileSystemWatcher? _leftGitWatcher;
-    private FileSystemWatcher? _rightGitWatcher;
+    private readonly FileSystemWatcher?[] _paneGitWatcher = new FileSystemWatcher?[4];
     // Bumped every time EnsureGitRootWatcher/DisposeGitWatcher runs so a call
     // that resumes after its background hop can tell it has been superseded
     // (same pattern as UpdateWatcherForPane).
-    private int _leftGitWatcherGeneration;
-    private int _rightGitWatcherGeneration;
-    private DispatcherTimer? _leftGitDebounceTimer;
-    private DispatcherTimer? _rightGitDebounceTimer;
-    private long _leftGitDebounceFirstKick;
-    private long _rightGitDebounceFirstKick;
+    private readonly int[] _paneGitWatcherGeneration = new int[4];
+    private readonly DispatcherTimer?[] _paneGitDebounceTimer = new DispatcherTimer?[4];
+    private readonly long[] _paneGitDebounceFirstKick = new long[4];
     private void InitializeGitWatch()
     {
-        _leftGitDebounceTimer = new DispatcherTimer { Interval = GitWatchDebounce };
-        _leftGitDebounceTimer.Tick += (_, _) =>
+        foreach (var pane in AllPanes)
         {
-            _leftGitDebounceTimer!.Stop();
-            _leftGitDebounceFirstKick = 0;
-            FireGitRefresh(Pane.Left);
-        };
-
-        _rightGitDebounceTimer = new DispatcherTimer { Interval = GitWatchDebounce };
-        _rightGitDebounceTimer.Tick += (_, _) =>
-        {
-            _rightGitDebounceTimer!.Stop();
-            _rightGitDebounceFirstKick = 0;
-            FireGitRefresh(Pane.Right);
-        };
+            var timer = new DispatcherTimer { Interval = GitWatchDebounce };
+            _paneGitDebounceTimer[(int)pane] = timer;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                _paneGitDebounceFirstKick[(int)pane] = 0;
+                FireGitRefresh(pane);
+            };
+        }
 
         Activated += (_, _) =>
         {
-            RefreshGitStatusForPane(Pane.Left);
-            RefreshGitStatusForPane(Pane.Right);
+            foreach (var pane in VisiblePanes) RefreshGitStatusForPane(pane);
         };
     }
 
@@ -490,13 +465,13 @@ public partial class MainWindow
 
     private async void EnsureGitRootWatcher(Pane pane, string root)
     {
-        var existing = pane == Pane.Left ? _leftGitWatcher : _rightGitWatcher;
+        var existing = _paneGitWatcher[(int)pane];
         if (existing is not null && string.Equals(existing.Path, root, StringComparison.OrdinalIgnoreCase))
         {
             return; // still watching the same repo
         }
 
-        var generation = pane == Pane.Left ? ++_leftGitWatcherGeneration : ++_rightGitWatcherGeneration;
+        var generation = ++_paneGitWatcherGeneration[(int)pane];
         existing?.Dispose();
         SetGitWatcher(pane, null);
 
@@ -548,7 +523,7 @@ public partial class MainWindow
             return;
         }
 
-        var currentGeneration = pane == Pane.Left ? _leftGitWatcherGeneration : _rightGitWatcherGeneration;
+        var currentGeneration = _paneGitWatcherGeneration[(int)pane];
         if (generation != currentGeneration
             || !GitPathsEqual(GetGitRoot(pane), root))
         {
@@ -608,7 +583,7 @@ public partial class MainWindow
         }
         Dispatcher.BeginInvoke(() =>
         {
-            if (generation == (pane == Pane.Left ? _leftGitWatcherGeneration : _rightGitWatcherGeneration))
+            if (generation == _paneGitWatcherGeneration[(int)pane])
                 KickGitDebounce(pane);
         });
     }
@@ -682,7 +657,7 @@ public partial class MainWindow
             return;
         }
 
-        var timer = pane == Pane.Left ? _leftGitDebounceTimer : _rightGitDebounceTimer;
+        var timer = _paneGitDebounceTimer[(int)pane];
         if (timer is null)
         {
             return;
@@ -692,17 +667,15 @@ public partial class MainWindow
         // a burst (build output, large checkout) must not postpone the refresh
         // forever.
         var now = Environment.TickCount64;
-        var first = pane == Pane.Left ? _leftGitDebounceFirstKick : _rightGitDebounceFirstKick;
+        var first = _paneGitDebounceFirstKick[(int)pane];
         if (first == 0)
         {
-            if (pane == Pane.Left) _leftGitDebounceFirstKick = now;
-            else _rightGitDebounceFirstKick = now;
+            _paneGitDebounceFirstKick[(int)pane] = now;
         }
         else if (now - first > GitWatchMaxWaitMs)
         {
             timer.Stop();
-            if (pane == Pane.Left) _leftGitDebounceFirstKick = 0;
-            else _rightGitDebounceFirstKick = 0;
+            _paneGitDebounceFirstKick[(int)pane] = 0;
             FireGitRefresh(pane);
             return;
         }
@@ -711,21 +684,12 @@ public partial class MainWindow
         timer.Start();
     }
 
-    private void SetGitWatcher(Pane pane, FileSystemWatcher? watcher)
-    {
-        if (pane == Pane.Left)
-        {
-            _leftGitWatcher = watcher;
-        }
-        else
-        {
-            _rightGitWatcher = watcher;
-        }
-    }
+    private void SetGitWatcher(Pane pane, FileSystemWatcher? watcher) =>
+        _paneGitWatcher[(int)pane] = watcher;
 
     private void DisposeGitWatcher(Pane pane)
     {
-        var existing = pane == Pane.Left ? _leftGitWatcher : _rightGitWatcher;
+        var existing = _paneGitWatcher[(int)pane];
         if (existing is not null)
         {
             existing.EnableRaisingEvents = false;
@@ -733,25 +697,16 @@ public partial class MainWindow
         }
         SetGitWatcher(pane, null);
         // Supersede any EnsureGitRootWatcher still on its background hop.
-        if (pane == Pane.Left) _leftGitWatcherGeneration++;
-        else _rightGitWatcherGeneration++;
+        _paneGitWatcherGeneration[(int)pane]++;
 
-        var timer = pane == Pane.Left ? _leftGitDebounceTimer : _rightGitDebounceTimer;
+        var timer = _paneGitDebounceTimer[(int)pane];
         timer?.Stop();
-        if (pane == Pane.Left)
-        {
-            _leftGitDebounceFirstKick = 0;
-        }
-        else
-        {
-            _rightGitDebounceFirstKick = 0;
-        }
+        _paneGitDebounceFirstKick[(int)pane] = 0;
     }
 
     private void DisposeGitWatch()
     {
-        CancelGitFetch(Pane.Left);
-        CancelGitFetch(Pane.Right);
+        foreach (var pane in AllPanes) CancelGitFetch(pane);
         foreach (var read in _branchReads.Values)
             read.Cancel();
         _branchReads.Clear();
@@ -759,7 +714,6 @@ public partial class MainWindow
         {
             _gitApprovals.Clear();
         }
-        DisposeGitWatcher(Pane.Left);
-        DisposeGitWatcher(Pane.Right);
+        foreach (var pane in AllPanes) DisposeGitWatcher(pane);
     }
 }

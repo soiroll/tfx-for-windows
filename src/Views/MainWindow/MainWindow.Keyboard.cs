@@ -18,6 +18,7 @@ public partial class MainWindow
         ["toggleRendered"] = "ctrl+shift+r",
         ["loadExternalImages"] = "ctrl+shift+i",
         ["toggleSplit"] = "ctrl+backslash",
+        ["toggleHorizontalSplit"] = "ctrl+shift+backslash",
         ["swapPanes"] = "ctrl+shift+x",
         ["focusSearch"] = "ctrl+f",
         ["focusFilePane"] = "ctrl+1",
@@ -257,6 +258,11 @@ public partial class MainWindow
             ToggleSplit();
             e.Handled = true;
         }
+        else if (IsShortcut("toggleHorizontalSplit", e))
+        {
+            ToggleHorizontalSplit();
+            e.Handled = true;
+        }
         else if (IsShortcut("togglePreview", e))
         {
             TogglePreview();
@@ -363,20 +369,19 @@ public partial class MainWindow
             // already inside a pane. From the toolbar, folder tree, search
             // box, etc. these keys fall through to default behavior.
             var focused = Keyboard.FocusedElement as DependencyObject;
-            var inLeftPane = IsInsidePane(focused, isLeft: true);
-            var inRightPane = IsInsidePane(focused, isLeft: false);
-            if (!inLeftPane && !inRightPane)
+            if (!IsInsidePane(focused, ActivePane)) return;
+
+            Pane? target = (ActivePane, e.Key) switch
             {
-                return;
-            }
-            if (e.Key == Key.Left && inRightPane)
+                (Pane.Right, Key.Left) => Pane.Left,
+                (Pane.Left, Key.Right) => Pane.Right,
+                (Pane.BottomRight, Key.Left) => Pane.BottomLeft,
+                (Pane.BottomLeft, Key.Right) => Pane.BottomRight,
+                _ => null
+            };
+            if (target is { } pane && IsPaneVisible(pane))
             {
-                FocusPane(Pane.Left);
-                e.Handled = true;
-            }
-            else if (e.Key == Key.Right && inLeftPane && RightPaneColumn.Width.Value > 0)
-            {
-                FocusPane(Pane.Right);
+                FocusPane(pane);
                 e.Handled = true;
             }
         }
@@ -474,7 +479,7 @@ public partial class MainWindow
 
         if (e.Key == Key.Tab && !inTextBox)
         {
-            if (HandleTabFocusCycle())
+            if (HandleTabFocusCycle(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
             {
                 e.Handled = true;
             }
@@ -560,8 +565,7 @@ public partial class MainWindow
         var focused = Keyboard.FocusedElement as DependencyObject;
         // Don't steal arrows from the folder tree or the inactive pane's listing.
         if (IsInside(focused, FolderTree)
-            || IsInside(focused, GridOf(ActivePane == Pane.Left ? Pane.Right : Pane.Left))
-            || IsInside(focused, IconViewOf(ActivePane == Pane.Left ? Pane.Right : Pane.Left)))
+            || VisiblePanes.Any(pane => pane != ActivePane && IsInsidePane(focused, pane)))
         {
             return false;
         }
@@ -573,38 +577,22 @@ public partial class MainWindow
             ? IconViewOf(ActivePane).SelectedItem
             : _activeGrid.SelectedItem;
 
-    private bool HandleTabFocusCycle()
+    private bool HandleTabFocusCycle(bool backwards)
     {
-        // Tab is intercepted only when focus is already in a file pane, and
-        // only when split view is on. Other targets (folder tree, toolbar,
-        // search box) fall through to the default WPF Tab traversal.
-        if (RightPaneColumn.Width.Value <= 0)
-        {
-            return false;
-        }
+        var panes = VisiblePanes.ToArray();
+        if (panes.Length <= 1) return false;
 
         var focused = Keyboard.FocusedElement as DependencyObject;
-        var inLeft = IsInsidePane(focused, isLeft: true);
-        var inRight = IsInsidePane(focused, isLeft: false);
-        if (!inLeft && !inRight)
-        {
-            return false;
-        }
+        var index = Array.FindIndex(panes, pane => IsInsidePane(focused, pane));
+        if (index < 0) return false;
 
-        FocusPane(inLeft ? Pane.Right : Pane.Left);
+        var direction = backwards ? -1 : 1;
+        FocusPane(panes[(index + direction + panes.Length) % panes.Length]);
         return true;
     }
 
-    private bool IsInsidePane(DependencyObject? focused, bool isLeft)
-    {
-        if (focused is null)
-        {
-            return false;
-        }
-        var grid = isLeft ? LeftGrid : RightGrid;
-        var iconView = isLeft ? LeftIconView : RightIconView;
-        return IsInside(focused, grid) || IsInside(focused, iconView);
-    }
+    private bool IsInsidePane(DependencyObject? focused, Pane pane) =>
+        focused is not null && (IsInside(focused, GridOf(pane)) || IsInside(focused, IconViewOf(pane)));
 
     /// <summary>Moves keyboard focus to the active file listing.</summary>
     private void FocusActiveFilePane() => FocusPane(ActivePane);

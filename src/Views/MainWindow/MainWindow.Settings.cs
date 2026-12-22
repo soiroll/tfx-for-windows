@@ -268,8 +268,7 @@ public partial class MainWindow
         ApplyLoadedConfig();
         if (!string.Equals(previousGitExecutable, _config.GitExecutable, StringComparison.Ordinal))
         {
-            RefreshGitStatusForPane(Pane.Left);
-            RefreshGitStatusForPane(Pane.Right);
+            foreach (var pane in VisiblePanes) RefreshGitStatusForPane(pane);
         }
 
         // Refresh the UI surfaces derived from config values: pane header

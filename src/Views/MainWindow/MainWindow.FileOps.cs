@@ -936,7 +936,7 @@ public partial class MainWindow
 
     private void StartRename(DataGrid grid, FileItem item)
     {
-        var nameColumn = grid == LeftGrid ? LeftNameColumn : RightNameColumn;
+        var nameColumn = NameColumnOf(PaneOf(grid));
         grid.IsReadOnly = false;
         grid.CurrentCell = new DataGridCellInfo(item, nameColumn);
         if (!grid.BeginEdit())
@@ -962,7 +962,7 @@ public partial class MainWindow
             return;
         }
 
-        var nameColumn = grid == LeftGrid ? LeftNameColumn : RightNameColumn;
+        var nameColumn = NameColumnOf(PaneOf(grid));
         if (e.Column != nameColumn)
         {
             return;

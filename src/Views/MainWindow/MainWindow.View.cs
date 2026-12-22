@@ -11,23 +11,23 @@ public partial class MainWindow
     private void ApplyViewMode()
     {
         var icons = _settings.ViewMode == ViewMode.Icons;
-        LeftGrid.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
-        RightGrid.Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
-        LeftIconView.Visibility = icons ? Visibility.Visible : Visibility.Collapsed;
-        RightIconView.Visibility = icons ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var pane in AllPanes)
+        {
+            GridOf(pane).Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
+            IconViewOf(pane).Visibility = icons ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private void ViewMode_Click(object sender, RoutedEventArgs e)
     {
         _settings.ViewMode = _settings.ViewMode == ViewMode.Details ? ViewMode.Icons : ViewMode.Details;
         ApplyViewMode();
-        Reload(LeftGrid);
-        Reload(RightGrid);
+        foreach (var pane in VisiblePanes) Reload(GridOf(pane));
         SaveSettings();
     }
 
     private DataGrid SideOf(DependencyObject view) =>
-        view == LeftIconView || view == LeftGrid ? LeftGrid : RightGrid;
+        GridOf(AllPanes.First(pane => view == GridOf(pane) || view == IconViewOf(pane)));
 
     private void IconView_GotFocus(object sender, RoutedEventArgs e)
     {

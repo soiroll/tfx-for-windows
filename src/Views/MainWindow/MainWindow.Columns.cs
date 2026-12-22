@@ -9,23 +9,31 @@ namespace Tfx;
 
 public partial class MainWindow
 {
+    private DataGridColumn NameColumnOf(Pane pane) => pane switch
+    {
+        Pane.Left => LeftNameColumn,
+        Pane.Right => RightNameColumn,
+        Pane.BottomLeft => BottomLeftNameColumn,
+        Pane.BottomRight => BottomRightNameColumn,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
+
     private void InitializeFileColumns()
     {
         var defs = new List<FileColumnDefinition>
         {
-            new("Name", Loc.T("Name"), LeftNameColumn, RightNameColumn),
-            new("Git", Loc.T("Git"), LeftGitColumn, RightGitColumn),
-            new("DateModified", Loc.T("Date modified"), LeftDateModifiedColumn, RightDateModifiedColumn),
-            new("Type", Loc.T("Type"), LeftTypeColumn, RightTypeColumn),
-            new("Size", Loc.T("Size"), LeftSizeColumn, RightSizeColumn),
-            new("DateCreated", Loc.T("Date created"), LeftDateCreatedColumn, RightDateCreatedColumn),
-            new("Owner", Loc.T("Owner"), LeftOwnerColumn, RightOwnerColumn),
-            new("Attribute", Loc.T("Attribute"), LeftAttributeColumn, RightAttributeColumn)
+            new("Name", Loc.T("Name"), LeftNameColumn, RightNameColumn, BottomLeftNameColumn, BottomRightNameColumn),
+            new("Git", Loc.T("Git"), LeftGitColumn, RightGitColumn, BottomLeftGitColumn, BottomRightGitColumn),
+            new("DateModified", Loc.T("Date modified"), LeftDateModifiedColumn, RightDateModifiedColumn, BottomLeftDateModifiedColumn, BottomRightDateModifiedColumn),
+            new("Type", Loc.T("Type"), LeftTypeColumn, RightTypeColumn, BottomLeftTypeColumn, BottomRightTypeColumn),
+            new("Size", Loc.T("Size"), LeftSizeColumn, RightSizeColumn, BottomLeftSizeColumn, BottomRightSizeColumn),
+            new("DateCreated", Loc.T("Date created"), LeftDateCreatedColumn, RightDateCreatedColumn, BottomLeftDateCreatedColumn, BottomRightDateCreatedColumn),
+            new("Owner", Loc.T("Owner"), LeftOwnerColumn, RightOwnerColumn, BottomLeftOwnerColumn, BottomRightOwnerColumn),
+            new("Attribute", Loc.T("Attribute"), LeftAttributeColumn, RightAttributeColumn, BottomLeftAttributeColumn, BottomRightAttributeColumn)
         };
         foreach (var def in defs)
         {
-            def.Left.Header = def.Title;
-            def.Right.Header = def.Title;
+            foreach (var column in def.All) column.Header = def.Title;
         }
 
         _fileColumns.Clear();
@@ -66,8 +74,7 @@ public partial class MainWindow
     {
         for (var i = 0; i < _fileColumns.Count; i++)
         {
-            _fileColumns[i].Left.DisplayIndex = i;
-            _fileColumns[i].Right.DisplayIndex = i;
+            foreach (var column in _fileColumns[i].All) column.DisplayIndex = i;
         }
     }
 
@@ -88,7 +95,7 @@ public partial class MainWindow
 
         var ordered = grid.Columns
             .OrderBy(c => c.DisplayIndex)
-            .Select(c => _fileColumns.FirstOrDefault(fc => ReferenceEquals(fc.Left, c) || ReferenceEquals(fc.Right, c)))
+            .Select(c => _fileColumns.FirstOrDefault(fc => fc.All.Contains(c)))
             .Where(fc => fc is not null)
             .Select(fc => fc!)
             .ToList();
@@ -118,8 +125,7 @@ public partial class MainWindow
         foreach (var column in _fileColumns)
         {
             var visibility = visible.Contains(column.Id) ? Visibility.Visible : Visibility.Collapsed;
-            column.Left.Visibility = visibility;
-            column.Right.Visibility = visibility;
+            foreach (var gridColumn in column.All) gridColumn.Visibility = visibility;
         }
     }
 
@@ -318,8 +324,8 @@ public partial class MainWindow
 
     private void SetColumnVisibleInternal(FileColumnDefinition column, bool visible)
     {
-        column.Left.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        column.Right.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var gridColumn in column.All)
+            gridColumn.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         SaveSettings();
     }
 
@@ -341,4 +347,8 @@ public partial class MainWindow
     }
 }
 
-public sealed record FileColumnDefinition(string Id, string Title, DataGridColumn Left, DataGridColumn Right);
+public sealed record FileColumnDefinition(string Id, string Title, DataGridColumn Left, DataGridColumn Right,
+    DataGridColumn BottomLeft, DataGridColumn BottomRight)
+{
+    public IEnumerable<DataGridColumn> All => [Left, Right, BottomLeft, BottomRight];
+}

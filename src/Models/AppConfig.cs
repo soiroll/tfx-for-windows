@@ -858,6 +858,7 @@ public sealed class AppConfig
         toggleRendered = "ctrl+shift+r"
         loadExternalImages = "ctrl+shift+i"
         toggleSplit = "ctrl+backslash"
+        toggleHorizontalSplit = "ctrl+shift+backslash"
         swapPanes = "ctrl+shift+x"
         focusSearch = "ctrl+f"
         focusFilePane = "ctrl+1"

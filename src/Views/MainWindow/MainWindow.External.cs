@@ -71,8 +71,7 @@ public partial class MainWindow
     {
         ShowHidden = !ShowHidden;
         HiddenButton.IsChecked = ShowHidden;
-        Reload(LeftGrid);
-        Reload(RightGrid);
+        foreach (var pane in VisiblePanes) Reload(GridOf(pane));
         LoadDrives();
         QueueFolderTreeSyncToActivePane();
         SetStatus(ShowHidden ? Loc.T("Hidden files visible") : Loc.T("Hidden files hidden"));

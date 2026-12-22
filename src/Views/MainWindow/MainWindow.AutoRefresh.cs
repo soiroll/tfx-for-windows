@@ -14,50 +14,40 @@ public partial class MainWindow
     // First KickDebounce timestamp of the current postponement run (0 = none
     // pending). Lets the debounce fire after AutoRefreshMaxWaitMs even while
     // events keep arriving.
-    private long _leftDebounceFirstKick;
-    private long _rightDebounceFirstKick;
+    private readonly long[] _paneDebounceFirstKick = new long[4];
 
     private bool _windowActive = true;
-    private readonly RefreshRequests _leftRefresh = new();
-    private readonly RefreshRequests _rightRefresh = new();
+    private readonly RefreshRequests[] _paneRefresh = Enum.GetValues<Pane>().Select(_ => new RefreshRequests()).ToArray();
     private readonly Dictionary<Pane, CancellationTokenSource> _directoryRefreshReads = new();
     private bool _autoRefreshDisposed;
     private readonly Dictionary<Pane, CancellationTokenSource> _watcherBuilds = new();
-    private readonly SemaphoreSlim _leftWatcherGate = new(1);
-    private readonly SemaphoreSlim _rightWatcherGate = new(1);
+    private readonly SemaphoreSlim[] _paneWatcherGate = Enum.GetValues<Pane>().Select(_ => new SemaphoreSlim(1)).ToArray();
 
-    private RefreshRequests RefreshFor(Pane pane) => pane == Pane.Left ? _leftRefresh : _rightRefresh;
+    private RefreshRequests RefreshFor(Pane pane) => _paneRefresh[(int)pane];
 
-    private FileSystemWatcher? _leftWatcher;
-    private FileSystemWatcher? _rightWatcher;
+    private readonly FileSystemWatcher?[] _paneWatcher = new FileSystemWatcher?[4];
     // Bumped (on the UI thread) every time UpdateWatcherForPane starts, so a
     // call that resumes after its background hop can tell it has been
     // superseded. Without this, navigating A→B→A quickly leaves two in-flight
     // calls whose path checks both pass — the loser's watcher (with live event
     // handlers) is overwritten and leaks.
-    private int _leftWatcherGeneration;
-    private int _rightWatcherGeneration;
-    private DispatcherTimer? _leftDebounceTimer;
-    private DispatcherTimer? _rightDebounceTimer;
+    private readonly int[] _paneWatcherGeneration = new int[4];
+    private readonly DispatcherTimer?[] _paneDebounceTimer = new DispatcherTimer?[4];
     private DispatcherTimer? _periodicTimer;
 
     private void InitializeAutoRefresh()
     {
-        _leftDebounceTimer = new DispatcherTimer { Interval = AutoRefreshDebounce };
-        _leftDebounceTimer.Tick += (_, _) =>
+        foreach (var pane in AllPanes)
         {
-            _leftDebounceTimer!.Stop();
-            _leftDebounceFirstKick = 0;
-            _ = ReloadDiffAsync(LeftGrid);
-        };
-
-        _rightDebounceTimer = new DispatcherTimer { Interval = AutoRefreshDebounce };
-        _rightDebounceTimer.Tick += (_, _) =>
-        {
-            _rightDebounceTimer!.Stop();
-            _rightDebounceFirstKick = 0;
-            _ = ReloadDiffAsync(RightGrid);
-        };
+            var timer = new DispatcherTimer { Interval = AutoRefreshDebounce };
+            _paneDebounceTimer[(int)pane] = timer;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                _paneDebounceFirstKick[(int)pane] = 0;
+                _ = ReloadDiffAsync(GridOf(pane));
+            };
+        }
 
         _periodicTimer = new DispatcherTimer { Interval = AutoRefreshPeriodic };
         _periodicTimer.Tick += (_, _) =>
@@ -66,21 +56,12 @@ public partial class MainWindow
             {
                 return;
             }
-            _ = RefreshDisplayBranchAsync(Pane.Left);
-            if (RightPaneColumn.Width.Value > 0)
+            foreach (var pane in VisiblePanes)
             {
-                _ = RefreshDisplayBranchAsync(Pane.Right);
-            }
-            // Only run periodic refresh when the FileSystemWatcher is not available
-            // for that pane (network share, archive, FSW failure). When FSW is healthy
-            // it already covers external changes, and polling is redundant.
-            if (_leftWatcher is null)
-            {
-                _ = ReloadDiffAsync(LeftGrid);
-            }
-            if (_rightWatcher is null && RightPaneColumn.Width.Value > 0)
-            {
-                _ = ReloadDiffAsync(RightGrid);
+                _ = RefreshDisplayBranchAsync(pane);
+                // Poll only if the directory watcher is unavailable.
+                if (_paneWatcher[(int)pane] is null)
+                    _ = ReloadDiffAsync(GridOf(pane));
             }
         };
         _periodicTimer.Start();
@@ -101,28 +82,24 @@ public partial class MainWindow
         foreach (var build in _watcherBuilds.Values)
             build.Cancel();
         _periodicTimer?.Stop();
-        _leftDebounceTimer?.Stop();
-        _rightDebounceTimer?.Stop();
-        if (_leftWatcher is not null)
+        foreach (var pane in AllPanes)
         {
-            _leftWatcher.EnableRaisingEvents = false;
-            _leftWatcher.Dispose();
-            _leftWatcher = null;
-        }
-        if (_rightWatcher is not null)
-        {
-            _rightWatcher.EnableRaisingEvents = false;
-            _rightWatcher.Dispose();
-            _rightWatcher = null;
+            _paneDebounceTimer[(int)pane]?.Stop();
+            if (_paneWatcher[(int)pane] is { } watcher)
+            {
+                watcher.EnableRaisingEvents = false;
+                watcher.Dispose();
+                SetWatcher(pane, null);
+            }
         }
     }
 
     private async void UpdateWatcherForPane(Pane pane)
     {
         if (_autoRefreshDisposed) return;
-        var generation = pane == Pane.Left ? ++_leftWatcherGeneration : ++_rightWatcherGeneration;
+        var generation = ++_paneWatcherGeneration[(int)pane];
         if (_watcherBuilds.Remove(pane, out var previous)) previous.Cancel();
-        var existing = pane == Pane.Left ? _leftWatcher : _rightWatcher;
+        var existing = _paneWatcher[(int)pane];
         existing?.Dispose();
         SetWatcher(pane, null);
 
@@ -145,7 +122,7 @@ public partial class MainWindow
         FileSystemWatcher? watcher;
         using var build = new CancellationTokenSource();
         _watcherBuilds[pane] = build;
-        var gate = pane == Pane.Left ? _leftWatcherGate : _rightWatcherGate;
+        var gate = _paneWatcherGate[(int)pane];
         try
         {
             await gate.WaitAsync(build.Token);
@@ -199,7 +176,7 @@ public partial class MainWindow
         // thread; in that case throw away the watcher we just built. The
         // generation check catches the A→B→A case where the path compares
         // equal but a newer call owns the pane now.
-        var currentGeneration = pane == Pane.Left ? _leftWatcherGeneration : _rightWatcherGeneration;
+        var currentGeneration = _paneWatcherGeneration[(int)pane];
         if (_autoRefreshDisposed || generation != currentGeneration
             || !string.Equals(PathOf(pane), path, StringComparison.OrdinalIgnoreCase))
         {
@@ -210,7 +187,7 @@ public partial class MainWindow
         // A burst of watcher events needs at most one pending dispatcher callback.
         var callbackQueued = 0;
         bool IsCurrentWatcher() => !_autoRefreshDisposed &&
-            generation == (pane == Pane.Left ? _leftWatcherGeneration : _rightWatcherGeneration);
+            generation == _paneWatcherGeneration[(int)pane];
         void QueueChange()
         {
             if (Interlocked.Exchange(ref callbackQueued, 1) != 0) return;
@@ -272,21 +249,12 @@ public partial class MainWindow
         }
     }
 
-    private void SetWatcher(Pane pane, FileSystemWatcher? watcher)
-    {
-        if (pane == Pane.Left)
-        {
-            _leftWatcher = watcher;
-        }
-        else
-        {
-            _rightWatcher = watcher;
-        }
-    }
+    private void SetWatcher(Pane pane, FileSystemWatcher? watcher) =>
+        _paneWatcher[(int)pane] = watcher;
 
     private void KickDebounce(Pane pane)
     {
-        var timer = pane == Pane.Left ? _leftDebounceTimer : _rightDebounceTimer;
+        var timer = _paneDebounceTimer[(int)pane];
         if (_autoRefreshDisposed || timer is null)
         {
             return;
@@ -298,7 +266,7 @@ public partial class MainWindow
         // updates until the burst ends. After 2s of continuous postponement,
         // fire anyway.
         var now = Environment.TickCount64;
-        var first = pane == Pane.Left ? _leftDebounceFirstKick : _rightDebounceFirstKick;
+        var first = _paneDebounceFirstKick[(int)pane];
         if (first == 0)
         {
             SetDebounceFirstKick(pane, now);
@@ -315,17 +283,8 @@ public partial class MainWindow
         timer.Start();
     }
 
-    private void SetDebounceFirstKick(Pane pane, long value)
-    {
-        if (pane == Pane.Left)
-        {
-            _leftDebounceFirstKick = value;
-        }
-        else
-        {
-            _rightDebounceFirstKick = value;
-        }
-    }
+    private void SetDebounceFirstKick(Pane pane, long value) =>
+        _paneDebounceFirstKick[(int)pane] = value;
 
     private void RequestDeferredRefresh(Pane pane)
     {
@@ -336,11 +295,11 @@ public partial class MainWindow
     private void ResumeDeferredRefresh(Pane pane)
     {
         if (_autoRefreshDisposed || IsPaneInSearchMode(pane) || IsListingLoading(pane)
-            || PendingNavigationPath(pane) is not null || (pane == Pane.Right && RightPaneColumn.Width.Value == 0)) return;
+            || PendingNavigationPath(pane) is not null || !IsPaneVisible(pane)) return;
         var requests = RefreshFor(pane);
         if (!requests.Pending || requests.Running) return;
         // A busy pane retries at the debounce interval rather than spinning.
-        var timer = pane == Pane.Left ? _leftDebounceTimer : _rightDebounceTimer;
+        var timer = _paneDebounceTimer[(int)pane];
         if (timer is not null && !timer.IsEnabled) timer.Start();
     }
 
@@ -351,7 +310,7 @@ public partial class MainWindow
         if (IsPaneInSearchMode(pane)) return;
         var requests = RefreshFor(pane);
         requests.Request();
-        if (pane == Pane.Right && RightPaneColumn.Width.Value == 0) return;
+        if (!IsPaneVisible(pane)) return;
         if (!requests.TryBegin(IsListingLoading(pane) || PendingNavigationPath(pane) is not null || IsBusyForRefresh(grid)))
         {
             ResumeDeferredRefresh(pane);
@@ -446,7 +405,16 @@ public partial class MainWindow
         _hiddenCounts[pane] = (path, hiddenCount);
         using (PerformanceTrace.Begin("Directory refresh UI apply"))
         {
-            DiffApply(target, newItems);
+            var syncing = _syncingSelection;
+            _syncingSelection = syncing || pane != ActivePane;
+            try
+            {
+                DiffApply(target, newItems);
+            }
+            finally
+            {
+                _syncingSelection = syncing;
+            }
         }
         // The FOLDERS tree has no watcher of its own: mirror the subfolder set
         // this refresh just observed onto the realized tree node.

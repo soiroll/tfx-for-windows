@@ -30,6 +30,8 @@ public partial class MainWindow : Window
 
     public BulkObservableCollection<FileItem> LeftItems { get; } = [];
     public BulkObservableCollection<FileItem> RightItems { get; } = [];
+    public BulkObservableCollection<FileItem> BottomLeftItems { get; } = [];
+    public BulkObservableCollection<FileItem> BottomRightItems { get; } = [];
 
     private readonly ObservableCollection<string> _pinned = [];
     private readonly List<FileColumnDefinition> _fileColumns = [];
@@ -47,6 +49,8 @@ public partial class MainWindow : Window
     private DateTime _columnsClosedAt = DateTime.MinValue;
     private string _leftPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private string _rightPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private string _bottomLeftPath = "";
+    private string _bottomRightPath = "";
     private string[] _cutBuffer = [];
     private Point _dragStart;
     private FileItem? _pendingFileDragItem;
@@ -61,14 +65,6 @@ public partial class MainWindow : Window
     private bool _syncingSelection;
     private bool _suspendSettingsSave;
     private bool _syncingFolderTree;
-    private string? _leftPendingSelectionName;
-    private string? _rightPendingSelectionName;
-    // When true, the pane's next pending-selection target is also put into inline
-    // rename mode (Explorer-style "New folder" → type name → Enter).
-    private bool _leftPendingRename;
-    private bool _rightPendingRename;
-    private CancellationTokenSource? _leftReloadCts;
-    private CancellationTokenSource? _rightReloadCts;
     private CancellationTokenSource? _previewCts;
     private string? _archiveTempRoot;
     private bool _initialLeftFocusDone;
@@ -308,7 +304,8 @@ public partial class MainWindow : Window
         PreviewButton.ToolTip = Loc.F("Toggle preview ({0})", ShortcutText("togglePreview"));
         RenderedToggle.ToolTip = Loc.F("Show rendered preview ({0})", ShortcutText("toggleRendered"));
         LoadImagesButton.ToolTip = Loc.F("Load images for this preview ({0})", ShortcutText("loadExternalImages"));
-        SplitButton.ToolTip = Loc.F("Toggle split pane ({0})", ShortcutText("toggleSplit"));
+        SplitButton.ToolTip = Loc.F("Toggle vertical split ({0})", ShortcutText("toggleSplit"));
+        HorizontalSplitButton.ToolTip = Loc.F("Toggle horizontal split ({0})", ShortcutText("toggleHorizontalSplit"));
         SwapPanesButton.ToolTip = Loc.F("Swap left and right panes ({0})", ShortcutText("swapPanes"));
         SettingsButton.ToolTip = Loc.T("Settings");
         TerminalPaneButton.ToolTip = Loc.F("Toggle terminal pane ({0})", ShortcutText("toggleTerminal"));
@@ -415,8 +412,8 @@ public partial class MainWindow : Window
     private void ApplyPaneFonts()
     {
         var fileList = _config.FontFileList ?? _config.FontMono;
-        ApplyPaneFont(LeftGrid, fileList, _config.FontFileListSize);
-        ApplyPaneFont(RightGrid, fileList, _config.FontFileListSize);
+        foreach (var pane in AllPanes)
+            ApplyPaneFont(GridOf(pane), fileList, _config.FontFileListSize);
 
         ApplyPaneFont(FolderTree, _config.FontFolderTree ?? _config.FontMono, _config.FontFolderTreeSize);
 
@@ -743,15 +740,18 @@ public partial class MainWindow : Window
 
         _settings.LeftPath = _leftPath;
         _settings.RightPath = _rightPath;
+        _settings.BottomLeftPath = _bottomLeftPath;
+        _settings.BottomRightPath = _bottomRightPath;
         _settings.LeftTabs = [];
         _settings.RightTabs = [];
         _settings.LeftActiveTab = 0;
         _settings.RightActiveTab = 0;
-        _settings.ActivePane = _activeGrid == RightGrid ? "Right" : "Left";
+        _settings.ActivePane = ActivePane.ToString();
         var showPreview = PreviewColumn.Width.Value > 0;
-        var showSplit = RightPaneColumn.Width.Value > 0;
+        var showSplit = IsPaneVisible(Pane.Right);
         _settings.ShowPreview = showPreview;
         _settings.ShowSplit = showSplit;
+        _settings.ShowHorizontalSplit = IsPaneVisible(Pane.BottomLeft);
         _settings.ShowHidden = ShowHidden;
         _settings.PinnedFolders = _pinned.ToList();
         _settings.VisibleFileColumns = _fileColumns
@@ -781,6 +781,9 @@ public partial class MainWindow : Window
         {
             _settings.LeftPaneRatio = Math.Clamp(LeftPaneColumn.ActualWidth / totalPaneWidth, 0.15, 0.85);
         }
+        var totalPaneHeight = TopPaneRow.ActualHeight + BottomPaneRow.ActualHeight;
+        if (_settings.ShowHorizontalSplit && totalPaneHeight > 0)
+            _settings.TopPaneRatio = Math.Clamp(TopPaneRow.ActualHeight / totalPaneHeight, 0.15, 0.85);
 
         // Persist the terminal pane's visibility + height (captures the live height
         // when it's open so a drag-resize survives close/reopen and app restarts).
@@ -814,6 +817,7 @@ public partial class MainWindow : Window
     private void ApplyLayoutSettings()
     {
         var savedShowSplit = _settings.ShowSplit;
+        var savedShowHorizontalSplit = _settings.ShowHorizontalSplit;
 
         if (_settings.Width > 0)
         {
@@ -840,10 +844,12 @@ public partial class MainWindow : Window
         if (_config.Startup.Layout == "single")
         {
             _settings.ShowSplit = false;
+            _settings.ShowHorizontalSplit = false;
         }
         else if (_config.Startup.Layout == "split")
         {
             _settings.ShowSplit = true;
+            _settings.ShowHorizontalSplit = false;
         }
 
         if (_config.Startup.Preview == "show")
@@ -877,9 +883,9 @@ public partial class MainWindow : Window
         // saved session state.
         switch (_startupOptions.Layout)
         {
-            case StartupOptions.LayoutMode.Single: _settings.ShowSplit = false; break;
-            case StartupOptions.LayoutMode.Split: _settings.ShowSplit = true; break;
-            case StartupOptions.LayoutMode.Restore: _settings.ShowSplit = savedShowSplit; break;
+            case StartupOptions.LayoutMode.Single: _settings.ShowSplit = false; _settings.ShowHorizontalSplit = false; break;
+            case StartupOptions.LayoutMode.Split: _settings.ShowSplit = true; _settings.ShowHorizontalSplit = false; break;
+            case StartupOptions.LayoutMode.Restore: _settings.ShowSplit = savedShowSplit; _settings.ShowHorizontalSplit = savedShowHorizontalSplit; break;
         }
         if (_startupOptions.Preview == StartupOptions.Toggle.On)
         {
@@ -900,6 +906,7 @@ public partial class MainWindow : Window
 
         SetFolderTreeVisible(_settings.ShowFolderTree);
         SetSplitVisible(_settings.ShowSplit);
+        SetHorizontalSplitVisible(_settings.ShowHorizontalSplit, restorePaths: true);
         SetPreviewVisible(_settings.ShowPreview);
         if (_settings.IsMaximized)
         {
@@ -957,15 +964,21 @@ public partial class MainWindow : Window
 
     private void UpdateStatus()
     {
-        UpdatePaneFooter(Pane.Left);
-        UpdatePaneFooter(Pane.Right);
+        foreach (var pane in VisiblePanes) UpdatePaneFooter(pane);
         SetStatus(IsSearchStatusShown ? BuildSearchStatusText() : "");
     }
 
     private void UpdatePaneFooter(Pane pane)
     {
         var path = PathOf(pane);
-        var footer = pane == Pane.Left ? LeftPaneStatusText : RightPaneStatusText;
+        var footer = pane switch
+        {
+            Pane.Left => LeftPaneStatusText,
+            Pane.Right => RightPaneStatusText,
+            Pane.BottomLeft => BottomLeftPaneStatusText,
+            Pane.BottomRight => BottomRightPaneStatusText,
+            _ => throw new ArgumentOutOfRangeException(nameof(pane))
+        };
         var items = ItemsOf(pane);
         // Directory and archive listings place the parent row first; search has none.
         var visibleCount = items.Count - (items.Count > 0 && items[0].IsParent ? 1 : 0);
@@ -1061,8 +1074,7 @@ public partial class MainWindow : Window
 
             _freeSpaceCache[root] = (fetched, DateTime.UtcNow);
             _freeSpacePending.Remove(root);
-            UpdatePaneFooter(Pane.Left);
-            UpdatePaneFooter(Pane.Right);
+            foreach (var pane in VisiblePanes) UpdatePaneFooter(pane);
         }
         catch
         {
@@ -1220,10 +1232,11 @@ public partial class MainWindow : Window
 
         CancelPersistentPreview(clearBrowser: false);
         CancelSubfolderSearch();
-        InvalidateNavigation(Pane.Left);
-        InvalidateNavigation(Pane.Right);
-        InvalidateListing(Pane.Left);
-        InvalidateListing(Pane.Right);
+        foreach (var pane in AllPanes)
+        {
+            InvalidateNavigation(pane);
+            InvalidateListing(pane);
+        }
 
         DisposeInstanceLink();
         DisposeAutoRefresh();

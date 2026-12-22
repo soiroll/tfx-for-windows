@@ -10,34 +10,65 @@ namespace Tfx;
 internal enum Pane
 {
     Left,
-    Right
+    Right,
+    BottomLeft,
+    BottomRight
 }
 
 public partial class MainWindow
 {
-    private Pane PaneOf(DataGrid grid) => grid == LeftGrid ? Pane.Left : Pane.Right;
+    private static readonly Pane[] AllPanes = [Pane.Left, Pane.Right, Pane.BottomLeft, Pane.BottomRight];
+    private IEnumerable<Pane> VisiblePanes => AllPanes.Where(IsPaneVisible);
+    private bool IsPaneVisible(Pane pane) => BorderOf(pane).Visibility == Visibility.Visible;
+    private Pane PaneOf(DataGrid grid) => AllPanes.First(pane => GridOf(pane) == grid);
 
-    private DataGrid GridOf(Pane pane) => pane == Pane.Left ? LeftGrid : RightGrid;
+    private DataGrid GridOf(Pane pane) => pane switch
+    {
+        Pane.Left => LeftGrid, Pane.Right => RightGrid,
+        Pane.BottomLeft => BottomLeftGrid, Pane.BottomRight => BottomRightGrid,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
 
-    private ListBox IconViewOf(Pane pane) => pane == Pane.Left ? LeftIconView : RightIconView;
+    private ListBox IconViewOf(Pane pane) => pane switch
+    {
+        Pane.Left => LeftIconView, Pane.Right => RightIconView,
+        Pane.BottomLeft => BottomLeftIconView, Pane.BottomRight => BottomRightIconView,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
 
-    private BulkObservableCollection<FileItem> ItemsOf(Pane pane) => pane == Pane.Left ? LeftItems : RightItems;
+    private Border BorderOf(Pane pane) => pane switch
+    {
+        Pane.Left => LeftPaneBorder, Pane.Right => RightPaneBorder,
+        Pane.BottomLeft => BottomLeftPaneBorder, Pane.BottomRight => BottomRightPaneBorder,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
 
-    private string PathOf(Pane pane) => pane == Pane.Left ? _leftPath : _rightPath;
+    private BulkObservableCollection<FileItem> ItemsOf(Pane pane) => pane switch
+    {
+        Pane.Left => LeftItems, Pane.Right => RightItems,
+        Pane.BottomLeft => BottomLeftItems, Pane.BottomRight => BottomRightItems,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
+
+    private string PathOf(Pane pane) => pane switch
+    {
+        Pane.Left => _leftPath, Pane.Right => _rightPath,
+        Pane.BottomLeft => _bottomLeftPath, Pane.BottomRight => _bottomRightPath,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
 
     private void SetPathOf(Pane pane, string value)
     {
-        if (pane == Pane.Left)
+        switch (pane)
         {
-            _leftPath = value;
-        }
-        else
-        {
-            _rightPath = value;
+            case Pane.Left: _leftPath = value; break;
+            case Pane.Right: _rightPath = value; break;
+            case Pane.BottomLeft: _bottomLeftPath = value; break;
+            case Pane.BottomRight: _bottomRightPath = value; break;
         }
     }
 
-    private Pane ActivePane => _activeGrid == LeftGrid ? Pane.Left : Pane.Right;
+    private Pane ActivePane => PaneOf(_activeGrid);
 
     private void Grid_GotFocus(object sender, RoutedEventArgs e)
     {
@@ -62,8 +93,8 @@ public partial class MainWindow
             _listingAnchorIndex = -1;
             _listingLeadIndex = -1;
         }
-        LeftPaneBorder.Background = grid == LeftGrid ? _activeBrush : _inactiveBrush;
-        RightPaneBorder.Background = grid == RightGrid ? _activeBrush : _inactiveBrush;
+        foreach (var pane in AllPanes)
+            BorderOf(pane).Background = grid == GridOf(pane) ? _activeBrush : _inactiveBrush;
         UpdatePaneBorderColors();
         if (paneChanged && IsQuickPreviewOpen)
         {
@@ -93,9 +124,21 @@ public partial class MainWindow
 
         UpdatePaneBorderColors();
 
-        LeftPaneBorder.BorderThickness = new Thickness(sidebarVisible ? 0 : thickness, thickness,
-            splitVisible || previewVisible ? 0 : thickness, thickness);
-        RightPaneBorder.BorderThickness = new Thickness(0, thickness, previewVisible ? 0 : thickness, thickness);
+        var horizontalVisible = IsPaneVisible(Pane.BottomLeft);
+        foreach (var pane in AllPanes)
+        {
+            var left = pane is Pane.Left or Pane.BottomLeft;
+            var top = pane is Pane.Left or Pane.Right;
+            BorderOf(pane).BorderThickness = new Thickness(
+                left && !sidebarVisible ? thickness : 0, top ? thickness : 0,
+                (left && splitVisible) || previewVisible ? 0 : thickness,
+                top && horizontalVisible ? 0 : thickness);
+        }
+        HorizontalSplitterRow.Height = new GridLength(horizontalVisible ? thickness : 0);
+        HorizontalPaneSplitter.Visibility = horizontalVisible ? Visibility.Visible : Visibility.Collapsed;
+        HorizontalPaneSplitter.Height = Math.Max(8, thickness);
+        var extraHeight = (HorizontalPaneSplitter.Height - thickness) / 2;
+        HorizontalPaneSplitter.Margin = new Thickness(0, -extraHeight, 0, -extraHeight);
         SidebarBorder.BorderThickness = new Thickness(0, 0, 0, terminalVisible ? thickness : 0);
         PreviewHost.BorderThickness = new Thickness(0, thickness, thickness, thickness);
 
@@ -122,14 +165,15 @@ public partial class MainWindow
     {
         var focusBrush = (Brush)FindResource("TfxFocusBorder");
         var defaultBrush = (Brush)FindResource("TfxBorder");
-        var leftActive = _activeGrid == LeftGrid;
+        var leftActive = ActivePane is Pane.Left or Pane.BottomLeft;
         var rightmostActive = RightPaneBorder.Visibility == Visibility.Visible ? !leftActive : leftActive;
 
         // Each interior divider completes the frame of the adjoining active pane.
-        LeftPaneBorder.BorderBrush = leftActive ? focusBrush : defaultBrush;
-        RightPaneBorder.BorderBrush = leftActive ? defaultBrush : focusBrush;
+        foreach (var pane in AllPanes)
+            BorderOf(pane).BorderBrush = pane == ActivePane ? focusBrush : defaultBrush;
         SidebarDivider.Background = leftActive ? focusBrush : defaultBrush;
         PaneDivider.Background = focusBrush;
+        HorizontalPaneDivider.Background = focusBrush;
         PreviewDivider.Background = rightmostActive ? focusBrush : defaultBrush;
     }
 
@@ -188,25 +232,82 @@ public partial class MainWindow
         }
     }
 
+    private void DiscardPane(Pane pane, Pane fallback)
+    {
+        if (ActivePane == pane)
+        {
+            UpdateActivePane(GridOf(fallback));
+            FocusPane(fallback);
+        }
+        BorderOf(pane).Visibility = Visibility.Collapsed;
+        InvalidateNavigation(pane);
+        InvalidateListing(pane);
+        ClearListing(pane);
+        ClearPaneTabs(pane);
+        SetPathOf(pane, "");
+        SetPendingRename(pane, false);
+        SetPendingSelectionName(pane, null);
+        _hiddenCounts.Remove(pane);
+        UpdateWatcherForPane(pane);
+        RefreshGitStatusForPane(pane);
+    }
+
+    private void CreatePane(Pane pane, Pane source, string? restoredPath = null)
+    {
+        BorderOf(pane).Visibility = Visibility.Visible;
+        CommitNavigation(GridOf(pane), restoredPath ?? PathOf(source));
+    }
+
     private void SetSplitVisible(bool visible)
     {
         if (visible)
         {
+            LeftPaneColumn.MinWidth = RightPaneColumn.MinWidth = 80;
             ApplyPaneSplitRatio();
+            if (!IsPaneVisible(Pane.Right))
+                CreatePane(Pane.Right, Pane.Left);
+            if (IsPaneVisible(Pane.BottomLeft) && !IsPaneVisible(Pane.BottomRight))
+                CreatePane(Pane.BottomRight, Pane.BottomLeft);
         }
         else
         {
-            InvalidateNavigation(Pane.Right);
-            CancelDirectoryRefresh(Pane.Right);
+            if (IsPaneVisible(Pane.BottomRight))
+                DiscardPane(Pane.BottomRight, Pane.BottomLeft);
+            if (IsPaneVisible(Pane.Right))
+                DiscardPane(Pane.Right, Pane.Left);
+            LeftPaneColumn.MinWidth = RightPaneColumn.MinWidth = 0;
             RightPaneColumn.Width = new GridLength(0);
-            if (_activeGrid == RightGrid)
-            {
-                UpdateActivePane(LeftGrid);
-            }
         }
-        RightPaneBorder.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         UpdatePaneLayout();
         SplitButton.IsChecked = visible;
+    }
+
+    private void SetHorizontalSplitVisible(bool visible, bool restorePaths = false)
+    {
+        if (visible)
+        {
+            TopPaneRow.MinHeight = BottomPaneRow.MinHeight = 70;
+            var ratio = Math.Clamp(_settings.TopPaneRatio, 0.15, 0.85);
+            TopPaneRow.Height = new GridLength(ratio, GridUnitType.Star);
+            BottomPaneRow.Height = new GridLength(1 - ratio, GridUnitType.Star);
+            if (!IsPaneVisible(Pane.BottomLeft))
+                CreatePane(Pane.BottomLeft, Pane.Left,
+                    restorePaths && IsPathRestorable(_settings.BottomLeftPath) ? _settings.BottomLeftPath : null);
+            if (IsPaneVisible(Pane.Right) && !IsPaneVisible(Pane.BottomRight))
+                CreatePane(Pane.BottomRight, Pane.Right,
+                    restorePaths && IsPathRestorable(_settings.BottomRightPath) ? _settings.BottomRightPath : null);
+        }
+        else
+        {
+            if (IsPaneVisible(Pane.BottomRight))
+                DiscardPane(Pane.BottomRight, Pane.Right);
+            if (IsPaneVisible(Pane.BottomLeft))
+                DiscardPane(Pane.BottomLeft, Pane.Left);
+            TopPaneRow.MinHeight = BottomPaneRow.MinHeight = 0;
+            BottomPaneRow.Height = new GridLength(0);
+        }
+        UpdatePaneLayout();
+        HorizontalSplitButton.IsChecked = visible;
     }
 
     private void FolderTree_Click(object sender, RoutedEventArgs e) => ToggleFolderTree();
@@ -256,30 +357,33 @@ public partial class MainWindow
             return;
         }
 
-        var oldLeftPath = _leftPath;
-        var oldRightPath = _rightPath;
-        var activeWasLeft = _activeGrid == LeftGrid;
+        var bottom = ActivePane is Pane.BottomLeft or Pane.BottomRight;
+        var left = bottom ? Pane.BottomLeft : Pane.Left;
+        var right = bottom ? Pane.BottomRight : Pane.Right;
+        var oldLeftPath = PathOf(left);
+        var oldRightPath = PathOf(right);
+        var activeWasLeft = ActivePane == left;
 
         if (string.Equals(oldLeftPath, oldRightPath, StringComparison.OrdinalIgnoreCase))
         {
-            InvalidateNavigation(Pane.Left);
-            InvalidateNavigation(Pane.Right);
+            InvalidateNavigation(left);
+            InvalidateNavigation(right);
             return;
         }
 
         // Both panes share cancellation. A superseding request to either pane
         // invalidates the entire swap, including any queued validation work.
         using var validation = new CancellationTokenSource();
-        var leftGeneration = BeginNavigationValidation(Pane.Left, validation, oldRightPath);
-        var rightGeneration = BeginNavigationValidation(Pane.Right, validation, oldLeftPath);
-        var leftTab = ActiveTab(Pane.Left);
-        var rightTab = ActiveTab(Pane.Right);
+        var leftGeneration = BeginNavigationValidation(left, validation, oldRightPath);
+        var rightGeneration = BeginNavigationValidation(right, validation, oldLeftPath);
+        var leftTab = ActiveTab(left);
+        var rightTab = ActiveTab(right);
         bool IsCurrent() => !validation.IsCancellationRequested
-            && IsCurrentNavigation(Pane.Left, leftGeneration)
-            && IsCurrentNavigation(Pane.Right, rightGeneration)
-            && ReferenceEquals(leftTab, ActiveTab(Pane.Left))
-            && ReferenceEquals(rightTab, ActiveTab(Pane.Right))
-            && RightPaneColumn.Width.Value > 0;
+            && IsCurrentNavigation(left, leftGeneration)
+            && IsCurrentNavigation(right, rightGeneration)
+            && ReferenceEquals(leftTab, ActiveTab(left))
+            && ReferenceEquals(rightTab, ActiveTab(right))
+            && IsPaneVisible(right);
         async Task<StagedListing?> StageSwapPaneAsync(Pane pane, string path)
         {
             var result = await StageNavigationAsync(pane, path, validation.Token, IsCurrent);
@@ -293,28 +397,28 @@ public partial class MainWindow
             do
             {
                 staged = await Task.WhenAll(
-                    StageSwapPaneAsync(Pane.Left, oldRightPath),
-                    StageSwapPaneAsync(Pane.Right, oldLeftPath));
+                    StageSwapPaneAsync(left, oldRightPath),
+                    StageSwapPaneAsync(right, oldLeftPath));
             }
             while (IsCurrent() && staged.All(result => result is not null)
                 && staged.Any(result => !IsCurrentListing(result!)));
         }
         finally
         {
-            FinishNavigationValidation(Pane.Left, leftGeneration);
-            FinishNavigationValidation(Pane.Right, rightGeneration);
+            FinishNavigationValidation(left, leftGeneration);
+            FinishNavigationValidation(right, rightGeneration);
         }
         if (!IsCurrent() || staged[0] is not { } leftListing || staged[1] is not { } rightListing)
             return;
 
-        CommitNavigation(LeftGrid, oldRightPath, staged: leftListing);
-        CommitNavigation(RightGrid, oldLeftPath, staged: rightListing);
+        CommitNavigation(GridOf(left), oldRightPath, staged: leftListing);
+        CommitNavigation(GridOf(right), oldLeftPath, staged: rightListing);
 
         // Follow the path: the active pane physically moves to the other side
         // so the user stays on the same folder they were viewing.
-        if (activeWasLeft == (_activeGrid == LeftGrid))
+        if (ActivePane == (activeWasLeft ? left : right))
         {
-            UpdateActivePane(activeWasLeft ? RightGrid : LeftGrid);
+            UpdateActivePane(GridOf(activeWasLeft ? right : left));
         }
         SaveSettings();
     }
@@ -323,7 +427,7 @@ public partial class MainWindow
 
     private void ToggleSplit()
     {
-        var enabling = RightPaneColumn.Width.Value == 0;
+        var enabling = !IsPaneVisible(Pane.Right);
         if (enabling)
         {
             // When the user toggles split back on, divide the single-pane area
@@ -334,19 +438,16 @@ public partial class MainWindow
         }
         SetSplitVisible(enabling);
 
-        // Open the right pane at the same folder as the left pane so the
-        // user starts with a known location instead of an unrelated saved
-        // path. Only when toggling on, and only when the two diverge.
-        if (enabling && !string.IsNullOrEmpty(_leftPath) &&
-            !string.Equals(_leftPath, _rightPath, StringComparison.OrdinalIgnoreCase))
-        {
-            Navigate(RightGrid, _leftPath, false);
-        }
-        if (enabling)
-        {
-            _ = ReloadDiffAsync(RightGrid);
-        }
+        SaveSettings();
+    }
 
+    private void HorizontalSplit_Click(object sender, RoutedEventArgs e) => ToggleHorizontalSplit();
+
+    private void ToggleHorizontalSplit()
+    {
+        var enabling = !IsPaneVisible(Pane.BottomLeft);
+        if (enabling) _settings.TopPaneRatio = 0.5;
+        SetHorizontalSplitVisible(enabling);
         SaveSettings();
     }
 }

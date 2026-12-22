@@ -9,31 +9,27 @@ namespace Tfx;
 
 public partial class MainWindow
 {
-    // Per-pane tab model. Each pane owns an ordered list of PaneTab plus the
-    // index of the active one. The active tab's Path mirrors _leftPath /
-    // _rightPath (the existing source of truth used everywhere else), and the
-    // active tab's Back / Forward lists replace the former global _back /
-    // _forward history (which had the latent bug of sharing one history across
-    // both panes).
-    private readonly List<PaneTab> _leftTabs = [];
-    private readonly List<PaneTab> _rightTabs = [];
-    private int _leftActiveTabIndex;
-    private int _rightActiveTabIndex;
-
-    private List<PaneTab> TabsOf(Pane pane) => pane == Pane.Left ? _leftTabs : _rightTabs;
-
-    private int ActiveTabIndexOf(Pane pane) => pane == Pane.Left ? _leftActiveTabIndex : _rightActiveTabIndex;
-
-    private void SetActiveTabIndex(Pane pane, int index)
+    // Each pane owns its tabs and active tab index, including its history.
+    private readonly Dictionary<Pane, List<PaneTab>> _paneTabs = new()
     {
-        if (pane == Pane.Left)
-        {
-            _leftActiveTabIndex = index;
-        }
-        else
-        {
-            _rightActiveTabIndex = index;
-        }
+        [Pane.Left] = [],
+        [Pane.Right] = [],
+        [Pane.BottomLeft] = [],
+        [Pane.BottomRight] = []
+    };
+    private readonly Dictionary<Pane, int> _activeTabIndices = new();
+
+    private List<PaneTab> TabsOf(Pane pane) => _paneTabs[pane];
+
+    private int ActiveTabIndexOf(Pane pane) => _activeTabIndices.GetValueOrDefault(pane);
+
+    private void SetActiveTabIndex(Pane pane, int index) => _activeTabIndices[pane] = index;
+
+    private void ClearPaneTabs(Pane pane)
+    {
+        TabsOf(pane).Clear();
+        SetActiveTabIndex(pane, 0);
+        RebuildTabStrip(pane);
     }
 
     /// <summary>
@@ -171,8 +167,8 @@ public partial class MainWindow
 
     /// <summary>
     /// Closes the tab at <paramref name="index"/> in <paramref name="pane"/>.
-    /// When the last tab of a pane is closed, the pane is hidden (split off);
-    /// the left pane never fully disappears — it always keeps one tab.
+    /// Closing the secondary pane's last tab in a two-pane layout hides it.
+    /// The primary pane and all panes in a four-pane layout keep one tab.
     /// </summary>
     private void CloseTab(Pane pane, int index)
     {
@@ -184,12 +180,18 @@ public partial class MainWindow
 
         if (tabs.Count == 1)
         {
-            // Last tab. The right pane collapses to single-pane view; the left
-            // pane has nowhere to go, so closing its last tab is a no-op.
-            if (pane == Pane.Right && RightPaneColumn.Width.Value > 0)
+            if (VisiblePanes.Count() == 2)
             {
-                SetSplitVisible(false);
-                SaveSettings();
+                if (pane == Pane.Right && IsPaneVisible(pane))
+                {
+                    SetSplitVisible(false);
+                    SaveSettings();
+                }
+                else if (pane == Pane.BottomLeft && IsPaneVisible(pane))
+                {
+                    SetHorizontalSplitVisible(false);
+                    SaveSettings();
+                }
             }
             return;
         }
@@ -325,7 +327,14 @@ public partial class MainWindow
 
     // ─── Tab strip UI ─────────────────────────────────────────────────────
 
-    private ItemsControl TabStripOf(Pane pane) => pane == Pane.Left ? LeftTabStrip : RightTabStrip;
+    private ItemsControl TabStripOf(Pane pane) => pane switch
+    {
+        Pane.Left => LeftTabStrip,
+        Pane.Right => RightTabStrip,
+        Pane.BottomLeft => BottomLeftTabStrip,
+        Pane.BottomRight => BottomRightTabStrip,
+        _ => throw new ArgumentOutOfRangeException(nameof(pane))
+    };
 
     /// <summary>
     /// Rebuilds the tab chips for a pane. The strip is hidden entirely when the

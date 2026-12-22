@@ -17,8 +17,11 @@ public partial class MainWindow
     private readonly Dictionary<Pane, CancellationTokenSource> _navigationValidations = new();
 
     private readonly Dictionary<Pane, string> _pendingNavigationPaths = new();
-    private readonly SemaphoreSlim _leftListingReadGate = new(2);
-    private readonly SemaphoreSlim _rightListingReadGate = new(2);
+    private readonly SemaphoreSlim[] _listingReadGates =
+        Enum.GetValues<Pane>().Select(_ => new SemaphoreSlim(2)).ToArray();
+    private readonly CancellationTokenSource?[] _reloadTokens = new CancellationTokenSource?[4];
+    private readonly string?[] _pendingSelectionNames = new string?[4];
+    private readonly bool[] _pendingRenames = new bool[4];
 
     private string? PendingNavigationPath(Pane pane) => _pendingNavigationPaths.GetValueOrDefault(pane);
 
@@ -82,7 +85,7 @@ public partial class MainWindow
     // remove queued work but cannot interrupt every filesystem operation.
     private async Task<T> RunListingReadAsync<T>(Pane pane, Func<T> read, CancellationToken token)
     {
-        var gate = pane == Pane.Left ? _leftListingReadGate : _rightListingReadGate;
+        var gate = _listingReadGates[(int)pane];
         await gate.WaitAsync(token);
         try
         {
@@ -428,7 +431,7 @@ public partial class MainWindow
     private long ListingGeneration(Pane pane) => _listingGenerations.GetValueOrDefault(pane);
 
     private CancellationTokenSource? ReloadToken(Pane pane) =>
-        pane == Pane.Left ? _leftReloadCts : _rightReloadCts;
+        _reloadTokens[(int)pane];
 
     private bool IsListingLoading(Pane pane) => ReloadToken(pane) is not null;
 
@@ -441,45 +444,20 @@ public partial class MainWindow
         previous?.Cancel();
     }
 
-    private void SetReloadToken(Pane pane, CancellationTokenSource? token)
-    {
-        if (pane == Pane.Left)
-        {
-            _leftReloadCts = token;
-        }
-        else
-        {
-            _rightReloadCts = token;
-        }
-    }
+    private void SetReloadToken(Pane pane, CancellationTokenSource? token) =>
+        _reloadTokens[(int)pane] = token;
 
     private bool IsFileColumnVisible(string id) =>
         _settings.VisibleFileColumns.Any(column => string.Equals(column, id, StringComparison.OrdinalIgnoreCase));
 
-    private void SetPendingSelectionName(Pane pane, string? name)
-    {
-        if (pane == Pane.Left)
-        {
-            _leftPendingSelectionName = name;
-        }
-        else
-        {
-            _rightPendingSelectionName = name;
-        }
-    }
+    private void SetPendingSelectionName(Pane pane, string? name) =>
+        _pendingSelectionNames[(int)pane] = name;
 
     private string? TakePendingSelectionName(Pane pane)
     {
-        if (pane == Pane.Left)
-        {
-            var value = _leftPendingSelectionName;
-            _leftPendingSelectionName = null;
-            return value;
-        }
-
-        var rightValue = _rightPendingSelectionName;
-        _rightPendingSelectionName = null;
-        return rightValue;
+        var value = _pendingSelectionNames[(int)pane];
+        _pendingSelectionNames[(int)pane] = null;
+        return value;
     }
 
     private void ApplyPendingSelection(DataGrid grid, Pane pane)
@@ -553,7 +531,7 @@ public partial class MainWindow
     private void BeginRenameNewItem(DataGrid grid, FileItem item, int attempt)
     {
         if (!grid.Items.Contains(item)) return;
-        var nameColumn = grid == LeftGrid ? LeftNameColumn : RightNameColumn;
+        var nameColumn = NameColumnOf(PaneOf(grid));
 
         grid.IsReadOnly = false;
         grid.SelectedItem = item;
@@ -580,30 +558,14 @@ public partial class MainWindow
         }
     }
 
-    private void SetPendingRename(Pane pane, bool value)
-    {
-        if (pane == Pane.Left)
-        {
-            _leftPendingRename = value;
-        }
-        else
-        {
-            _rightPendingRename = value;
-        }
-    }
+    private void SetPendingRename(Pane pane, bool value) =>
+        _pendingRenames[(int)pane] = value;
 
     private bool TakePendingRename(Pane pane)
     {
-        if (pane == Pane.Left)
-        {
-            var value = _leftPendingRename;
-            _leftPendingRename = false;
-            return value;
-        }
-
-        var rightValue = _rightPendingRename;
-        _rightPendingRename = false;
-        return rightValue;
+        var value = _pendingRenames[(int)pane];
+        _pendingRenames[(int)pane] = false;
+        return value;
     }
 
     private void FocusSelectedListingItem(DataGrid grid, ListBox iconView, FileItem item)
@@ -1000,7 +962,6 @@ public partial class MainWindow
 
     private void Reload_Click(object sender, RoutedEventArgs e)
     {
-        Reload(LeftGrid);
-        Reload(RightGrid);
+        foreach (var pane in VisiblePanes) Reload(GridOf(pane));
     }
 }
