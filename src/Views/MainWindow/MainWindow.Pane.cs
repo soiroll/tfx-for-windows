@@ -129,10 +129,10 @@ public partial class MainWindow
         {
             var left = pane is Pane.Left or Pane.BottomLeft;
             var top = pane is Pane.Left or Pane.Right;
-            BorderOf(pane).BorderThickness = new Thickness(
-                left && !sidebarVisible ? thickness : 0, top ? thickness : 0,
-                (left && splitVisible) || previewVisible ? 0 : thickness,
-                top && horizontalVisible ? 0 : thickness);
+            BorderOf(pane).BorderThickness = horizontalVisible
+                ? new Thickness(thickness)
+                : new Thickness(left && !sidebarVisible ? thickness : 0, top ? thickness : 0,
+                    (left && splitVisible) || previewVisible ? 0 : thickness, thickness);
         }
         HorizontalSplitterRow.Height = new GridLength(horizontalVisible ? thickness : 0);
         HorizontalPaneSplitter.Visibility = horizontalVisible ? Visibility.Visible : Visibility.Collapsed;
@@ -167,14 +167,15 @@ public partial class MainWindow
         var defaultBrush = (Brush)FindResource("TfxBorder");
         var leftActive = ActivePane is Pane.Left or Pane.BottomLeft;
         var rightmostActive = RightPaneBorder.Visibility == Visibility.Visible ? !leftActive : leftActive;
+        var horizontalVisible = IsPaneVisible(Pane.BottomLeft);
 
         // Each interior divider completes the frame of the adjoining active pane.
         foreach (var pane in AllPanes)
             BorderOf(pane).BorderBrush = pane == ActivePane ? focusBrush : defaultBrush;
-        SidebarDivider.Background = leftActive ? focusBrush : defaultBrush;
-        PaneDivider.Background = focusBrush;
-        HorizontalPaneDivider.Background = focusBrush;
-        PreviewDivider.Background = rightmostActive ? focusBrush : defaultBrush;
+        SidebarDivider.Background = !horizontalVisible && leftActive ? focusBrush : defaultBrush;
+        PaneDivider.Background = horizontalVisible ? defaultBrush : focusBrush;
+        HorizontalPaneDivider.Background = defaultBrush;
+        PreviewDivider.Background = !horizontalVisible && rightmostActive ? focusBrush : defaultBrush;
     }
 
     private static void SetVerticalDivider(ColumnDefinition column, GridSplitter splitter,
