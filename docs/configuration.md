@@ -86,6 +86,7 @@ togglePreview = "ctrl+shift+p"
 toggleFolderTree = "ctrl+b"
 collapseFolders = "ctrl+shift+b"
 toggleSplit = "ctrl+backslash"
+toggleHorizontalSplit = "ctrl+shift+backslash"
 swapPanes = "ctrl+shift+x"
 focusSearch = "ctrl+f"
 focusFilePane = "ctrl+1"
@@ -387,6 +388,8 @@ Supported key tokens:
 
 Supported action keys:
 
+The two toolbar toggles and shortcuts are independent. Turning both off shows one pane, enabling either shows two panes, and enabling both shows four panes. When a split is disabled, the right column or bottom row is discarded, including its tabs and folders. Re-enabling that split creates a single tab in each new pane at the corresponding visible pane's current folder. In the four-pane layout, closing the last tab of any pane leaves that tab open.
+
 | Key | Default | Action |
 | --- | --- | --- |
 | `reload` | `f5` | Reload the active file pane. |
@@ -396,8 +399,9 @@ Supported action keys:
 | `collapseFolders` | `ctrl+shift+b` | Collapse every node in the folder tree back to the roots. |
 | `toggleRendered` | `ctrl+shift+r` | Toggle rendered vs. source view (Markdown / HTML / CSV / JSON preview). Active only while that toggle is visible. |
 | `loadExternalImages` | `ctrl+shift+i` | Load images (local files and external `https:`) for the current preview, once. Active only while the button is visible. |
-| `toggleSplit` | `ctrl+backslash` | Show or hide split view. |
-| `swapPanes` | `ctrl+shift+x` | Swap left and right panes. |
+| `toggleSplit` | `ctrl+backslash` | Toggle vertical split (left/right). |
+| `toggleHorizontalSplit` | `ctrl+shift+backslash` | Toggle horizontal split (top/bottom). |
+| `swapPanes` | `ctrl+shift+x` | Swap left and right panes in the active row. |
 | `focusSearch` | `ctrl+f` | Focus the search field. |
 | `focusFilePane` | `ctrl+1` | Move keyboard focus to the active file list (also works from inside the terminal pane). |
 | `focusTerminal` | `ctrl+2` | Move keyboard focus to the built-in terminal pane; opens it first if hidden. |

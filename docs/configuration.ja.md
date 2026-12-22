@@ -86,6 +86,7 @@ togglePreview = "ctrl+shift+p"
 toggleFolderTree = "ctrl+b"
 collapseFolders = "ctrl+shift+b"
 toggleSplit = "ctrl+backslash"
+toggleHorizontalSplit = "ctrl+shift+backslash"
 swapPanes = "ctrl+shift+x"
 focusSearch = "ctrl+f"
 focusFilePane = "ctrl+1"
@@ -388,6 +389,8 @@ openTerminal = "ctrl+shift+t"
 
 主なアクションキー:
 
+ツールバーの分割ボタンとショートカットは独立して動作します。両方オフで1ペイン、片方オンで2ペイン、両方オンで4ペインになります。分割を解除すると右列または下段のペインのタブとフォルダを破棄します。再分割時は、対応する表示中ペインと同じフォルダを開くタブを1つずつ作成します。4ペイン表示中は、どのペインでも最後のタブを閉じられません。
+
 | キー | 既定値 | 動作 |
 | --- | --- | --- |
 | `reload` | `f5` | アクティブペインを再読み込み。 |
@@ -397,8 +400,9 @@ openTerminal = "ctrl+shift+t"
 | `collapseFolders` | `ctrl+shift+b` | フォルダーツリーをすべてルートまで折りたたむ。 |
 | `toggleRendered` | `ctrl+shift+r` | レンダリング表示／ソース表示の切替（Markdown / HTML / CSV / JSON プレビュー）。トグルが表示されているときのみ有効。 |
 | `loadExternalImages` | `ctrl+shift+i` | 現在のプレビューで画像（ローカルファイル / 外部 `https:`）を一度だけ読み込む。ボタンが表示されているときのみ有効。 |
-| `toggleSplit` | `ctrl+backslash` | split view 表示切替。 |
-| `swapPanes` | `ctrl+shift+x` | 左右ペイン入れ替え。 |
+| `toggleSplit` | `ctrl+backslash` | 垂直分割（左右）の切替。 |
+| `toggleHorizontalSplit` | `ctrl+shift+backslash` | 水平分割（上下）の切替。 |
+| `swapPanes` | `ctrl+shift+x` | アクティブな段の左右ペイン入れ替え。 |
 | `focusSearch` | `ctrl+f` | 検索欄へフォーカス。 |
 | `focusFilePane` | `ctrl+1` | アクティブなファイル一覧へフォーカス移動（ターミナルペイン内からも有効）。 |
 | `focusTerminal` | `ctrl+2` | 内蔵ターミナルペインへフォーカス移動。非表示なら開いてから移動。 |

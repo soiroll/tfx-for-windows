@@ -83,19 +83,20 @@ tfx for Windows は、キーボード操作を重視した Windows 向けのダ�
 | `F5` | 再読み込み |
 | `Ctrl + F` | 検索ボックスへフォーカス |
 | `Ctrl + L` / `F4` | アドレスバー編集 |
-| `Tab` / `Shift + Tab` | split view 内で反対側のペインへフォーカス |
+| `Tab` / `Shift + Tab` | ペイン内にフォーカスがある場合、表示中のペインを順送り・逆送り |
 | `Shift + ↑` / `Shift + ↓` | 選択範囲を拡張（範囲選択） |
 | `Ctrl + 1` | ファイル一覧へフォーカス移動 |
 | `Ctrl + 2` | ターミナルペインへフォーカス移動（非表示なら開く） |
 | `Ctrl + Shift + T` | 現在フォルダーでターミナルを開く |
 | `Ctrl + Shift + .` | 隠しファイル表示切替 |
-| `Ctrl + \` | split pane 表示切替 |
+| `Ctrl + \` | 垂直分割（左右）の切替 |
+| `Ctrl + Shift + \` | 水平分割（上下）の切替 |
 | `Ctrl + B` | フォルダーツリー（サイドバー）表示切替 |
 | `Ctrl + Shift + B` | フォルダーツリーをすべて折りたたむ |
 | `Ctrl + Shift + P` | preview pane 表示切替 |
 | `Ctrl + Shift + R` | レンダリング表示／ソース表示の切替（Markdown / HTML / CSV / JSON プレビュー時） |
 | `Ctrl + Shift + I` | 現在のプレビューで画像（ローカル / 外部）を読み込む（表示可能なとき） |
-| `Ctrl + Shift + X` | 左右ペイン入れ替え |
+| `Ctrl + Shift + X` | アクティブな段の左右ペイン入れ替え（垂直分割時） |
 | `Esc` | rename / search / address edit のキャンセル |
 
 ---

@@ -105,7 +105,7 @@ The native title bar is replaced by custom chrome when transparency is enabled. 
 | `F5` | Reload |
 | `Ctrl + F` | Focus Search (subfolder search — type and press Enter) |
 | `Ctrl + L` / `F4` | Focus address bar (edit path) |
-| `Tab` / `Shift + Tab` | Switch focus to the other file pane (split view only; only when focus is already in a pane) |
+| `Tab` / `Shift + Tab` | Cycle focus through visible file panes (when focus is already in a pane) |
 | `Left` / `Right` | Move focus between file panes (only when focus is already in a pane) |
 | `Ctrl + 1` | Move focus to the file list |
 | `Ctrl + 2` | Move focus to the terminal pane (opens it if hidden) |
@@ -113,13 +113,14 @@ The native title bar is replaced by custom chrome when transparency is enabled. 
 | `Shift + Up` / `Shift + Down` | Extend selection (range) |
 | `Ctrl + Shift + T` | Open Terminal in current folder |
 | `Ctrl + Shift + .` | Toggle hidden files |
-| `Ctrl + \` | Toggle split pane |
+| `Ctrl + \` | Toggle vertical split (left/right) |
+| `Ctrl + Shift + \` | Toggle horizontal split (top/bottom) |
 | `Ctrl + B` | Toggle folder tree (sidebar) |
 | `Ctrl + Shift + B` | Collapse all folders in the tree |
 | `Ctrl + Shift + P` | Toggle preview pane |
 | `Ctrl + Shift + R` | Toggle rendered / source view (while a Markdown / HTML / CSV / JSON preview is shown) |
 | `Ctrl + Shift + I` | Load images (local and external) for the current preview (when offered) |
-| `Ctrl + Shift + X` | Swap left and right panes (split view only) |
+| `Ctrl + Shift + X` | Swap left and right panes in the active row (vertical split only) |
 | `Esc` | Cancel rename / clear search / exit address-bar edit |
 
 ---
