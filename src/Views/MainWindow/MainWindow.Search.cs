@@ -688,8 +688,8 @@ public partial class MainWindow
         Dictionary<string, (string Kind, string Glyph)>? fileTypes = null)
     {
         // The enumerated info already carries size/attributes/timestamps, so the
-        // row is built without a second stat per match. Shell icons are never
-        // shown (the list binds IconGlyph), so skip loading them.
+        // row is built without a second stat per match. Realized views request
+        // association icons asynchronously, so skip synchronous icon loading.
         var rel = MakeRelative(root, info.FullName);
         // Use the relative path as the visible name so the user can see where
         // each match lives. FullPath is preserved so Open / Reveal continue

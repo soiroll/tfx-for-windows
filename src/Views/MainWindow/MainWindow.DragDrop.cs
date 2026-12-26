@@ -20,6 +20,7 @@ public partial class MainWindow
     /// </summary>
     private const string TfxRightDragFormat = "Tfx.RightDrag";
     private bool _ownFileJobDropAccepted;
+    private bool _terminalPathDropAccepted;
 
     private void Grid_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -120,7 +121,23 @@ public partial class MainWindow
     /// </summary>
     private void StartFileDrag(DependencyObject source, bool isRightDrag)
     {
+        if (_listingImagesPaused) return;
+
+        PauseListingImages(true);
+        try
+        {
+            StartFileDragCore(source, isRightDrag);
+        }
+        finally
+        {
+            PauseListingImages(false);
+        }
+    }
+
+    private void StartFileDragCore(DependencyObject source, bool isRightDrag)
+    {
         _ownFileJobDropAccepted = false;
+        _terminalPathDropAccepted = false;
         var paths = _pendingFileDragPaths;
         if (paths.Length == 0)
         {
@@ -258,10 +275,11 @@ public partial class MainWindow
             _suppressNextContextMenu = true;
         }
 
-        if (effect != DragDropEffects.None && !_ownFileJobDropAccepted)
+        if (effect != DragDropEffects.None && !_ownFileJobDropAccepted && !_terminalPathDropAccepted)
         {
             // Refresh after an external drop. An internal file job refreshes
-            // its affected panes when the actual operation finishes.
+            // its affected panes when the actual operation finishes. Terminal
+            // path insertion does not change the file system.
             var dragged = _pendingFileDragPaths;
             foreach (var pane in VisiblePanes)
             {

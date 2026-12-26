@@ -350,8 +350,8 @@ public partial class MainWindow
 
         var generation = ListingGeneration(pane);
         var target = ItemsOf(pane);
-        // Shell icons are never rendered (both views bind the IconGlyph font
-        // glyph), so skip SHGetFileInfo per row entirely.
+        // Association icons are requested asynchronously by realized views,
+        // so skip synchronous icon loading during enumeration.
         var options = new DirectoryLoadOptions(
             ShowHidden,
             LoadSmallIcons: false,

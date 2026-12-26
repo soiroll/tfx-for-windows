@@ -24,6 +24,42 @@
         SizeChanged="Window_SizeChanged"
         Closing="Window_Closing">
     <Window.Resources>
+        <DataTemplate x:Key="FileNameCellTemplate">
+            <Border Style="{StaticResource DropTargetNameBorder}" Tag="dropname" Margin="6,0,0,0" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                    <Grid Width="18" Margin="0,0,6,0" VerticalAlignment="Center" Loaded="FileIcon_Loaded" Unloaded="ListingImage_Unloaded" DataContextChanged="FileIcon_Changed" IsVisibleChanged="FileIcon_Changed">
+                        <TextBlock x:Name="FileGlyph" Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Foreground="{DynamicResource TfxForeground}" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" Visibility="Collapsed" />
+                        <Image x:Name="FileAssociation" Source="{Binding AssociatedIcon}" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" />
+                    </Grid>
+                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding AssociatedIcon}" Value="{x:Null}">
+                    <Setter TargetName="FileAssociation" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="FileGlyph" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="FileIconTileTemplate">
+            <StackPanel Width="108" Margin="6,7" Loaded="IconTile_Loaded" Unloaded="ListingImage_Unloaded" DataContextChanged="IconTile_Changed" IsVisibleChanged="IconTile_Changed">
+                <Grid Height="52">
+                    <TextBlock x:Name="TileGlyph" Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TfxForeground}" Visibility="Collapsed" />
+                    <Image x:Name="TileBitmap" Source="{Binding TileImage}" MaxWidth="100" MaxHeight="52" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                </Grid>
+                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" />
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+                    <Setter TargetName="TileBitmap" Property="MaxWidth" Value="32" />
+                    <Setter TargetName="TileBitmap" Property="MaxHeight" Value="32" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding TileImage}" Value="{x:Null}">
+                    <Setter TargetName="TileBitmap" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="TileGlyph" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
         <Style x:Key="FileGrid" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
             <Setter Property="CanUserResizeColumns" Value="True" />
             <Setter Property="MinColumnWidth" Value="12" />
@@ -383,17 +419,7 @@
                         <Grid>
                         <DataGrid x:Name="LeftGrid" ItemsSource="{Binding LeftItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" Style="{StaticResource FileGrid}">
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn x:Name="LeftNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Style="{StaticResource DropTargetNameBorder}" Tag="dropname" Margin="6,0,0,0" HorizontalAlignment="Left">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Width="18" Margin="0,0,6,0" Foreground="{DynamicResource TfxForeground}" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" />
-                                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn x:Name="LeftNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True" CellTemplate="{StaticResource FileNameCellTemplate}">
                                     <DataGridTemplateColumn.CellEditingTemplate>
                                         <DataTemplate>
                                             <TextBox Text="{Binding Name, Mode=OneWay}" VerticalAlignment="Center" Padding="6,2" FontFamily="Consolas, Yu Gothic UI" Loaded="RenameTextBox_Loaded" />
@@ -415,7 +441,7 @@
                                  SelectionChanged="IconView_SelectionChanged" MouseDoubleClick="IconView_MouseDoubleClick"
                                  GotFocus="IconView_GotFocus" PreviewMouseLeftButtonDown="IconView_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="IconView_PreviewMouseRightButtonDown"
                                  ContextMenuOpening="IconView_ContextMenuOpening" PreviewMouseMove="IconView_PreviewMouseMove"
-                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave">
+                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave" ItemTemplate="{StaticResource FileIconTileTemplate}">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <local:VirtualizingIconWrapPanel />
@@ -435,23 +461,6 @@
                                     </Style.Triggers>
                                 </Style>
                             </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Width="108" Margin="6,7" Loaded="IconTile_Loaded">
-                                        <Grid Height="52">
-                                            <TextBlock x:Name="TileGlyph" Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TfxForeground}" Visibility="Collapsed" />
-                                            <Image x:Name="TileThumb" Source="{Binding Thumbnail}" MaxWidth="100" MaxHeight="52" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                        </Grid>
-                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
-                                            <Setter TargetName="TileThumb" Property="Visibility" Value="Collapsed" />
-                                            <Setter TargetName="TileGlyph" Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
                         </ListBox>
                         <Canvas x:Name="LeftSelectionOverlay" Visibility="Collapsed" IsHitTestVisible="False">
                             <Border x:Name="LeftSelectionRect" BorderBrush="{DynamicResource TfxAccent}" BorderThickness="1" Background="{DynamicResource TfxSelectionOverlay}" />
@@ -477,17 +486,7 @@
                         <Grid>
                         <DataGrid x:Name="RightGrid" ItemsSource="{Binding RightItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" Style="{StaticResource FileGrid}">
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn x:Name="RightNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Style="{StaticResource DropTargetNameBorder}" Tag="dropname" Margin="6,0,0,0" HorizontalAlignment="Left">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Width="18" Margin="0,0,6,0" Foreground="{DynamicResource TfxForeground}" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" />
-                                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn x:Name="RightNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True" CellTemplate="{StaticResource FileNameCellTemplate}">
                                     <DataGridTemplateColumn.CellEditingTemplate>
                                         <DataTemplate>
                                             <TextBox Text="{Binding Name, Mode=OneWay}" VerticalAlignment="Center" Padding="6,2" FontFamily="Consolas, Yu Gothic UI" Loaded="RenameTextBox_Loaded" />
@@ -509,7 +508,7 @@
                                  SelectionChanged="IconView_SelectionChanged" MouseDoubleClick="IconView_MouseDoubleClick"
                                  GotFocus="IconView_GotFocus" PreviewMouseLeftButtonDown="IconView_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="IconView_PreviewMouseRightButtonDown"
                                  ContextMenuOpening="IconView_ContextMenuOpening" PreviewMouseMove="IconView_PreviewMouseMove"
-                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave">
+                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave" ItemTemplate="{StaticResource FileIconTileTemplate}">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <local:VirtualizingIconWrapPanel />
@@ -529,23 +528,6 @@
                                     </Style.Triggers>
                                 </Style>
                             </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Width="108" Margin="6,7" Loaded="IconTile_Loaded">
-                                        <Grid Height="52">
-                                            <TextBlock x:Name="TileGlyph" Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TfxForeground}" Visibility="Collapsed" />
-                                            <Image x:Name="TileThumb" Source="{Binding Thumbnail}" MaxWidth="100" MaxHeight="52" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                        </Grid>
-                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
-                                            <Setter TargetName="TileThumb" Property="Visibility" Value="Collapsed" />
-                                            <Setter TargetName="TileGlyph" Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
                         </ListBox>
                         <Canvas x:Name="RightSelectionOverlay" Visibility="Collapsed" IsHitTestVisible="False">
                             <Border x:Name="RightSelectionRect" BorderBrush="{DynamicResource TfxAccent}" BorderThickness="1" Background="{DynamicResource TfxSelectionOverlay}" />
@@ -571,17 +553,7 @@
                         <Grid>
                         <DataGrid x:Name="BottomLeftGrid" ItemsSource="{Binding BottomLeftItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" Style="{StaticResource FileGrid}">
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn x:Name="BottomLeftNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Style="{StaticResource DropTargetNameBorder}" Tag="dropname" Margin="6,0,0,0" HorizontalAlignment="Left">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Width="18" Margin="0,0,6,0" Foreground="{DynamicResource TfxForeground}" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" />
-                                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn x:Name="BottomLeftNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True" CellTemplate="{StaticResource FileNameCellTemplate}">
                                     <DataGridTemplateColumn.CellEditingTemplate>
                                         <DataTemplate>
                                             <TextBox Text="{Binding Name, Mode=OneWay}" VerticalAlignment="Center" Padding="6,2" FontFamily="Consolas, Yu Gothic UI" Loaded="RenameTextBox_Loaded" />
@@ -603,7 +575,7 @@
                                  SelectionChanged="IconView_SelectionChanged" MouseDoubleClick="IconView_MouseDoubleClick"
                                  GotFocus="IconView_GotFocus" PreviewMouseLeftButtonDown="IconView_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="IconView_PreviewMouseRightButtonDown"
                                  ContextMenuOpening="IconView_ContextMenuOpening" PreviewMouseMove="IconView_PreviewMouseMove"
-                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave">
+                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave" ItemTemplate="{StaticResource FileIconTileTemplate}">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <local:VirtualizingIconWrapPanel />
@@ -623,23 +595,6 @@
                                     </Style.Triggers>
                                 </Style>
                             </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Width="108" Margin="6,7" Loaded="IconTile_Loaded">
-                                        <Grid Height="52">
-                                            <TextBlock x:Name="TileGlyph" Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TfxForeground}" Visibility="Collapsed" />
-                                            <Image x:Name="TileThumb" Source="{Binding Thumbnail}" MaxWidth="100" MaxHeight="52" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                        </Grid>
-                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
-                                            <Setter TargetName="TileThumb" Property="Visibility" Value="Collapsed" />
-                                            <Setter TargetName="TileGlyph" Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
                         </ListBox>
                         <Canvas x:Name="BottomLeftSelectionOverlay" Visibility="Collapsed" IsHitTestVisible="False">
                             <Border x:Name="BottomLeftSelectionRect" BorderBrush="{DynamicResource TfxAccent}" BorderThickness="1" Background="{DynamicResource TfxSelectionOverlay}" />
@@ -665,17 +620,7 @@
                         <Grid>
                         <DataGrid x:Name="BottomRightGrid" ItemsSource="{Binding BottomRightItems}" IsReadOnly="True" ClipboardCopyMode="None" VirtualizingPanel.VirtualizationMode="Recycling" ColumnReordered="FileGrid_ColumnReordered" MouseDoubleClick="Grid_MouseDoubleClick" SelectionChanged="Grid_SelectionChanged" GotFocus="Grid_GotFocus" AllowDrop="True" Drop="Grid_Drop" DragOver="Grid_DragOver" DragLeave="Grid_DragLeave" PreviewMouseLeftButtonDown="Grid_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseMove="Grid_PreviewMouseMove" PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown" ContextMenuOpening="Grid_ContextMenuOpening" CellEditEnding="Grid_CellEditEnding" Sorting="Grid_Sorting" Style="{StaticResource FileGrid}">
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn x:Name="BottomRightNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Style="{StaticResource DropTargetNameBorder}" Tag="dropname" Margin="6,0,0,0" HorizontalAlignment="Left">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" Width="18" Margin="0,0,6,0" Foreground="{DynamicResource TfxForeground}" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" />
-                                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn x:Name="BottomRightNameColumn" Header="Name" Width="280" MinWidth="12" SortMemberPath="Name" CanUserResize="True" CellTemplate="{StaticResource FileNameCellTemplate}">
                                     <DataGridTemplateColumn.CellEditingTemplate>
                                         <DataTemplate>
                                             <TextBox Text="{Binding Name, Mode=OneWay}" VerticalAlignment="Center" Padding="6,2" FontFamily="Consolas, Yu Gothic UI" Loaded="RenameTextBox_Loaded" />
@@ -697,7 +642,7 @@
                                  SelectionChanged="IconView_SelectionChanged" MouseDoubleClick="IconView_MouseDoubleClick"
                                  GotFocus="IconView_GotFocus" PreviewMouseLeftButtonDown="IconView_PreviewMouseLeftButtonDown" PreviewMouseLeftButtonUp="Listing_PreviewMouseLeftButtonUp" PreviewMouseRightButtonDown="IconView_PreviewMouseRightButtonDown"
                                  ContextMenuOpening="IconView_ContextMenuOpening" PreviewMouseMove="IconView_PreviewMouseMove"
-                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave">
+                                 AllowDrop="True" DragOver="Grid_DragOver" Drop="Grid_Drop" DragLeave="Grid_DragLeave" ItemTemplate="{StaticResource FileIconTileTemplate}">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <local:VirtualizingIconWrapPanel />
@@ -717,23 +662,6 @@
                                     </Style.Triggers>
                                 </Style>
                             </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Width="108" Margin="6,7" Loaded="IconTile_Loaded">
-                                        <Grid Height="52">
-                                            <TextBlock x:Name="TileGlyph" Text="{Binding IconGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="30" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TfxForeground}" Visibility="Collapsed" />
-                                            <Image x:Name="TileThumb" Source="{Binding Thumbnail}" MaxWidth="100" MaxHeight="52" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
-                                        </Grid>
-                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,4,0,0" />
-                                    </StackPanel>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
-                                            <Setter TargetName="TileThumb" Property="Visibility" Value="Collapsed" />
-                                            <Setter TargetName="TileGlyph" Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
                         </ListBox>
                         <Canvas x:Name="BottomRightSelectionOverlay" Visibility="Collapsed" IsHitTestVisible="False">
                             <Border x:Name="BottomRightSelectionRect" BorderBrush="{DynamicResource TfxAccent}" BorderThickness="1" Background="{DynamicResource TfxSelectionOverlay}" />

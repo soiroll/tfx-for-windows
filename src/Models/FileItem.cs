@@ -24,11 +24,43 @@ public sealed class FileItem : INotifyPropertyChanged
     public ImageSource? Icon { get; init; }
     public ImageSource? LargeIcon { get; init; }
 
+    private ImageSource? _associatedIcon;
+    private ImageSource? _associatedLargeIcon;
+
+    public ImageSource? AssociatedIcon
+    {
+        get => _associatedIcon;
+        internal set
+        {
+            if (ReferenceEquals(_associatedIcon, value)) return;
+            _associatedIcon = value;
+            Raise(nameof(AssociatedIcon));
+        }
+    }
+
+    public ImageSource? AssociatedLargeIcon
+    {
+        get => _associatedLargeIcon;
+        internal set
+        {
+            if (ReferenceEquals(_associatedLargeIcon, value)) return;
+            _associatedLargeIcon = value;
+            Raise(nameof(AssociatedLargeIcon));
+            Raise(nameof(TileImage));
+        }
+    }
+
+    // Requested by realized views, independently for each display size.
+    internal bool AssociatedIconRequested;
+    internal bool AssociatedLargeIconRequested;
+
+    public ImageSource? TileImage => Thumbnail ?? AssociatedLargeIcon;
+
     /// <summary>
     /// Monochrome, theme-colored glyph (Segoe MDL2 Assets / Segoe Fluent Icons)
-    /// shown in the file list and icon view instead of the Windows shell bitmap.
-    /// Chosen by file kind so folders / text / code / media share one outline
-    /// visual language.
+    /// shown in the file list and icon view when no associated icon or thumbnail
+    /// is displayed. Chosen by file kind so folders / text / code / media share
+    /// one outline visual language.
     /// </summary>
     public string IconGlyph { get; init; } = DocumentGlyph;
 
@@ -115,7 +147,7 @@ public sealed class FileItem : INotifyPropertyChanged
     /// <summary>
     /// Shell thumbnail shown by the icon view for image files. Loaded lazily
     /// (and evicted under memory pressure) by the thumbnail loader when the
-    /// tile is realized; null shows the font glyph instead.
+    /// tile is realized; null falls back to the associated icon or font glyph.
     /// </summary>
     public ImageSource? Thumbnail
     {
@@ -126,6 +158,7 @@ public sealed class FileItem : INotifyPropertyChanged
             {
                 _thumbnail = value;
                 Raise(nameof(Thumbnail));
+                Raise(nameof(TileImage));
             }
         }
     }
@@ -187,8 +220,8 @@ public sealed class FileItem : INotifyPropertyChanged
         {
             "txt" or "md" or "markdown" or "log" or "rtf" or "csv" or "tsv"
                 or "ini" or "cfg" or "conf" or "toml" or "yaml" or "yml"
-                or "json" or "xml" or "doc" or "docx" or "odt" or "pdf" => DocumentGlyph,
-            "cs" or "js" or "mjs" or "ts" or "jsx" or "tsx" or "py" or "java"
+                or "xml" or "doc" or "docx" or "odt" or "pdf" => DocumentGlyph,
+            "json" or "cs" or "js" or "mjs" or "ts" or "jsx" or "tsx" or "py" or "java"
                 or "c" or "cc" or "cpp" or "h" or "hpp" or "go" or "rs" or "rb"
                 or "php" or "lua" or "sh" or "ps1" or "psm1" or "bat" or "cmd"
                 or "html" or "htm" or "css" or "scss" or "sql" or "vb" => "",   // Code
@@ -325,7 +358,8 @@ public sealed class FileItem : INotifyPropertyChanged
             Created = created,
             OwnerText = includeOwner ? SafeOwner(info) : "",
             AttributeText = FormatAttributes(info.Attributes),
-            IconGlyph = searchName is null ? type.Glyph : DocumentGlyph,
+            IconGlyph = searchName is null || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                ? type.Glyph : DocumentGlyph,
             Icon = loadSmallIcon ? IconCache.GetFileIcon(info.FullName) : null,
             LargeIcon = loadLargeIcon ? IconCache.GetFileIconLarge(info.FullName) : null
         };

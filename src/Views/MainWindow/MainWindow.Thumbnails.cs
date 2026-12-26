@@ -1,5 +1,6 @@
 using System.IO;
-using System.Threading;
+using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows;
 using Path = System.IO.Path;
 
@@ -7,10 +8,12 @@ namespace Tfx;
 
 public partial class MainWindow
 {
-    // At most two shell-thumbnail extractions in flight: GetImage without
-    // InCacheOnly can decode the source file, and an unthrottled burst while
-    // scrolling a photo folder would saturate the thread pool and the disk.
-    private static readonly SemaphoreSlim ThumbnailGate = new(2);
+    // Dispatcher-owned queue, at most one pending request per realized element.
+    private readonly Dictionary<FrameworkElement, (FileItem Item, bool Large)> _listingImages = new();
+    private DispatcherTimer? _listingImageTimer;
+    private bool _listingImageRunning;
+    private bool _listingImagesPaused;
+    private bool _listingImagesClosed;
 
     // FIFO of items currently holding a decoded thumbnail. Caps memory on
     // huge photo folders (96px BGRA ≈ 36 KB each): the oldest thumbnails are
@@ -22,9 +25,9 @@ public partial class MainWindow
     /// <summary>
     /// Extensions worth asking the shell for. The request uses ThumbnailOnly,
     /// so anything without a real thumbnail (no provider installed, an Office
-    /// file saved without its preview picture) cleanly falls back to the font
-    /// glyph — the list just avoids a pointless COM call per source-code file
-    /// in large folders. Video/HEIC/SVG availability depends on the codecs /
+    /// file saved without its preview picture) cleanly falls back to the
+    /// associated icon or font glyph. The list avoids a pointless COM call per
+    /// source-code file in large folders. Video/HEIC/SVG availability depends on the codecs /
     /// shell extensions installed; PDF respects the same safety setting as
     /// the preview pane (PDF shell handlers are third-party code).
     /// </summary>
@@ -39,92 +42,174 @@ public partial class MainWindow
         _ => false,
     };
 
-    /// <summary>
-    /// Fires each time an icon-view tile is realized (the panel virtualizes,
-    /// so this tracks what is actually visible). Queues a thumbnail load for
-    /// thumbnail-capable files; everything else keeps its font glyph.
-    /// </summary>
-    private void IconTile_Loaded(object sender, RoutedEventArgs e)
+    private void FileIcon_Loaded(object sender, RoutedEventArgs e) => QueueListingImage(sender, false);
+    private void FileIcon_Changed(object sender, DependencyPropertyChangedEventArgs e) => QueueListingImage(sender, false);
+    private void IconTile_Loaded(object sender, RoutedEventArgs e) => QueueListingImage(sender, true);
+    private void IconTile_Changed(object sender, DependencyPropertyChangedEventArgs e) => QueueListingImage(sender, true);
+
+    private void ListingImage_Unloaded(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: FileItem item } tile)
+        if (sender is FrameworkElement element)
         {
-            RequestThumbnail(tile, item);
+            _listingImages.Remove(element);
         }
     }
 
-    private async void RequestThumbnail(FrameworkElement tile, FileItem item)
+    private static bool IsCurrentImageRequest(FrameworkElement element, FileItem item) =>
+        element.IsLoaded && element.IsVisible && ReferenceEquals(element.DataContext, item);
+
+    private bool NeedsThumbnail(FileItem item) =>
+        !item.ThumbnailRequested && !ArchivePath.Contains(item.FullPath)
+        && CanShowThumbnail(Path.GetExtension(item.FullPath).ToLowerInvariant());
+
+    private static bool NeedsAssociatedIcon(FileItem item, bool large) =>
+        !(large ? item.AssociatedLargeIconRequested : item.AssociatedIconRequested);
+
+    private static void SetAssociatedIcon(FileItem item, bool large, ImageSource? icon)
     {
-        if (item.ThumbnailRequested || item.IsDirectory || item.IsParent
-            || ArchivePath.Contains(item.FullPath)
-            || !CanShowThumbnail(Path.GetExtension(item.FullPath).ToLowerInvariant()))
+        if (large)
+        {
+            item.AssociatedLargeIconRequested = true;
+            item.AssociatedLargeIcon = icon;
+        }
+        else
+        {
+            item.AssociatedIconRequested = true;
+            item.AssociatedIcon = icon;
+        }
+    }
+
+    private void QueueListingImage(object sender, bool large)
+    {
+        if (sender is not FrameworkElement element) return;
+
+        _listingImages.Remove(element);
+        if (_listingImagesClosed || element.DataContext is not FileItem item
+            || !IsCurrentImageRequest(element, item) || item.IsDirectory || item.IsParent)
         {
             return;
         }
-        item.ThumbnailRequested = true;
 
-        // A fast scroll can unload hundreds of tiles before the two shell
-        // workers catch up. Cancel only queued work, never a running COM call.
-        if (!ThumbnailGate.Wait(0))
+        // Both positive and negative cache hits require no background task.
+        if (NeedsAssociatedIcon(item, large)
+            && IconCache.TryGetAssociatedFileIcon(item.Name, large, out var icon))
         {
-            using var pending = new CancellationTokenSource();
-            void OnUnloaded(object sender, RoutedEventArgs args)
-            {
-                tile.Unloaded -= OnUnloaded;
-                item.ThumbnailRequested = false;
-                pending.Cancel();
-            }
-
-            tile.Unloaded += OnUnloaded;
-            try
-            {
-                await ThumbnailGate.WaitAsync(pending.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            finally
-            {
-                tile.Unloaded -= OnUnloaded;
-            }
-
-            // The semaphore may have granted the slot just before Unloaded.
-            if (pending.IsCancellationRequested)
-            {
-                ThumbnailGate.Release();
-                return;
-            }
+            SetAssociatedIcon(item, large, icon);
         }
+
+        if (NeedsAssociatedIcon(item, large) || (large && NeedsThumbnail(item)))
+        {
+            _listingImages[element] = (item, large);
+            ScheduleListingImages();
+        }
+    }
+
+    private void ScheduleListingImages(bool continuing = false)
+    {
+        if (_listingImagesClosed || _listingImagesPaused || _listingImageRunning || _listingImages.Count == 0)
+        {
+            return;
+        }
+
+        if (_listingImageTimer is null)
+        {
+            // Give layout, rendering and input priority over Shell image work.
+            _listingImageTimer = new DispatcherTimer(DispatcherPriority.Background);
+            _listingImageTimer.Tick += ProcessListingImage;
+        }
+        if (!_listingImageTimer.IsEnabled)
+        {
+            // Delay the first request, then drain at background priority.
+            _listingImageTimer.Interval = TimeSpan.FromMilliseconds(continuing ? 1 : 50);
+            _listingImageTimer.Start();
+        }
+    }
+
+    private async void ProcessListingImage(object? sender, EventArgs e)
+    {
+        _listingImageTimer?.Stop();
+        if (_listingImagesPaused || _listingImagesClosed || _listingImageRunning) return;
+
+        _listingImageRunning = true;
         try
         {
-            if (item.Thumbnail is not null)
+            // Bound synchronous cache-hit work in one dispatcher turn.
+            for (var count = 0; count < 32 && _listingImages.Count > 0; count++)
             {
-                return;
-            }
+                // Association icons take priority over thumbnail generation.
+                var request = _listingImages.FirstOrDefault(pair =>
+                    NeedsAssociatedIcon(pair.Value.Item, pair.Value.Large));
+                if (request.Key is null) request = _listingImages.First();
 
-            var path = item.FullPath;
-            // cacheOnly: false — let the shell generate (and cache) the
-            // thumbnail on first sight; TryGetThumbnail freezes the bitmap so
-            // it can cross from the pool thread to the UI thread.
-            var thumbnail = await Task.Run(() =>
-                ShellThumbnail.TryGetThumbnail(path, ThumbnailPixelSize, cacheOnly: false));
-            if (thumbnail is null)
-            {
-                return;
-            }
+                var element = request.Key;
+                var (item, large) = request.Value;
+                _listingImages.Remove(element);
+                if (!IsCurrentImageRequest(element, item)) continue;
 
-            item.Thumbnail = thumbnail;
-            _thumbnailCache.Enqueue(item);
-            while (_thumbnailCache.Count > ThumbnailCacheCap)
-            {
-                var evicted = _thumbnailCache.Dequeue();
-                evicted.Thumbnail = null;
-                evicted.ThumbnailRequested = false;
+                if (NeedsAssociatedIcon(item, large))
+                {
+                    if (!IconCache.TryGetAssociatedFileIcon(item.Name, large, out var icon))
+                    {
+                        icon = await Task.Run(() => IconCache.GetAssociatedFileIcon(item.Name, large));
+                        if (!_listingImagesClosed && IsCurrentImageRequest(element, item))
+                        {
+                            SetAssociatedIcon(item, large, icon);
+                            QueueListingImage(element, large);
+                        }
+                        break;
+                    }
+                    SetAssociatedIcon(item, large, icon);
+                    QueueListingImage(element, large);
+                    continue;
+                }
+
+                if (large && NeedsThumbnail(item))
+                {
+                    var thumbnail = await Task.Run(() =>
+                        ShellThumbnail.TryGetThumbnail(item.FullPath, ThumbnailPixelSize, cacheOnly: false));
+                    if (!_listingImagesClosed && IsCurrentImageRequest(element, item))
+                    {
+                        item.ThumbnailRequested = true;
+                        if (thumbnail is not null)
+                        {
+                            item.Thumbnail = thumbnail;
+                            _thumbnailCache.Enqueue(item);
+                            while (_thumbnailCache.Count > ThumbnailCacheCap)
+                            {
+                                var evicted = _thumbnailCache.Dequeue();
+                                evicted.Thumbnail = null;
+                                evicted.ThumbnailRequested = false;
+                            }
+                        }
+                    }
+                    break;
+                }
             }
         }
         finally
         {
-            ThumbnailGate.Release();
+            _listingImageRunning = false;
+            ScheduleListingImages(continuing: true);
         }
+    }
+
+    private void PauseListingImages(bool paused)
+    {
+        _listingImagesPaused = paused;
+        if (paused)
+        {
+            _listingImageTimer?.Stop();
+        }
+        else
+        {
+            ScheduleListingImages();
+        }
+    }
+
+    private void CloseListingImages()
+    {
+        _listingImagesClosed = true;
+        _listingImageTimer?.Stop();
+        _listingImages.Clear();
     }
 }

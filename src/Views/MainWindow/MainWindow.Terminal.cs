@@ -1466,6 +1466,7 @@ public partial class MainWindow
                 var text = string.Join(" ", paths.Select(path => ShellPath.Literal(path, shell))) + " ";
                 EndCwdSync();
                 pty.Write(text);
+                _terminalPathDropAccepted = true;
                 e.Effects = DragDropEffects.Copy;
                 Terminal.Focus();
                 PostToTerminal(new { type = "focus" });
@@ -1489,6 +1490,7 @@ public partial class MainWindow
 
         // OLE returns as soon as the handler yields. Complete its effect and
         // focus changes synchronously; only insert text after the helper returns.
+        _terminalPathDropAccepted = true;
         e.Effects = DragDropEffects.Copy;
         var generation = _terminalDropGeneration;
         _terminalDropPending = true;

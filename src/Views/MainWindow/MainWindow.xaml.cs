@@ -1230,6 +1230,7 @@ public partial class MainWindow : Window
         // Flush synchronously — a debounced save pending at exit would be lost.
         SaveSettingsNow();
 
+        CloseListingImages();
         CancelPersistentPreview(clearBrowser: false);
         CancelSubfolderSearch();
         foreach (var pane in AllPanes)
