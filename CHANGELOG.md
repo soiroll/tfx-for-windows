@@ -4,6 +4,8 @@
 
 ### Performance and responsiveness
 
+- File-list association icons and icon-view thumbnails share a single background work slot. Pending requests follow realized cells and are discarded when hidden, unloaded or recycled. Cached icons appear immediately, and new listing image work pauses during file drags, including drops onto the terminal. Terminal path insertion no longer reloads every visible file pane.
+
 - Folder navigation loads the destination listing in the background before committing the path and history. The latest request wins, and a failed load preserves the previous path, rows and history. Back and Forward validate saved paths when used, so an offline previous folder does not delay a new navigation.
 - Directory reloads and recursive search invalidate older listing results. Automatic refresh coalesces file-system notifications and retains a pending refresh while another load or an editing operation is in progress.
 - Folder-tree reveal and manual expansion share background directory enumeration. Unchanged child sequences avoid rebuilding the tree, and surviving nodes retain their expansion state.
