@@ -136,7 +136,7 @@ Tasks:
 - `.csv` / `.tsv` → in-app monospaced table preview (`CsvPreview` + a reusable parser). First row treated as a header.
 - `.json` → pretty-printed monospaced text preview (`JsonPreview`). Falls back to raw text on parse failure.
 - `.toml` / `.yaml` / `.yml` / `.ini` / `.cfg` / `.conf` / `.log` / `.txt` / `.env` use the existing text preview so display works even for extensions the system has no preview handler for.
-- Extend the Source / Rendered toggle (currently Markdown / HTML only) to cover CSV / TSV and JSON. Raw-mode preview should hide the per-file info strip in rendered mode, matching the existing Markdown / HTML behavior.
+- Extend the Source / Rendered toggle to cover CSV / TSV and JSON. File metadata is now pinned below both source and rendered previews, including Markdown and HTML.
 
 Done when:
 

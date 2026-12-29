@@ -88,7 +88,8 @@ The native title bar is replaced by custom chrome when transparency is enabled. 
 | Key | Action |
 | --- | --- |
 | `Enter` | Open selected file / Enter selected folder |
-| `Space` | Quick preview panel over the file panes (Space / Esc / Enter / Tab closes; so does moving the selection, e.g. Up / Down) |
+| `Space` | Open eligible text files in the in-pane Vim editor; otherwise open quick preview |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / redo reversible file operations |
 | `Backspace` | Parent folder |
 | `Alt + Left` / `Alt + Right` | Back / Forward |
 | `Alt + Up` / `Backspace` | Parent folder |

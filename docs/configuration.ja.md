@@ -18,6 +18,7 @@ exe と同じフォルダーに `data` フォルダーを作成し、生成デ�
 | --- | --- | --- |
 | PDF プレビュー画像キャッシュ（最大200件） | `data/pdf-cache/` | `%LOCALAPPDATA%\tfx\pdf-cache` |
 | クラッシュログ | `data/logs/crash.log` | `%APPDATA%\tfx\crash.log` |
+| 移動・名前変更履歴 | `data/logs/file-moves.jsonl` | `%LOCALAPPDATA%\tfx\logs\file-moves.jsonl` |
 
 従来の AppData は自動移行・削除せず、exe 側のキャッシュは必要に応じて新規作成します。Git とユーザー定義コマンドの永続承認は `%LOCALAPPDATA%\Tfx` 以下のユーザー専用ストアに保存します。内蔵ターミナルが信頼するブラウザー状態を保護するため、内蔵ターミナルと HTML/Markdown プレビュー共通の WebView2 ユーザーデータは `%LOCALAPPDATA%\tfx\WebView2` に保存します。
 
@@ -51,6 +52,9 @@ tfx は `config.toml` を監視しており、保存すると即座に再適用�
 - `[shortcuts]`
 - `[terminal]`
 - `[openWith]`
+- `[fileHistory]`
+- `[vim]`
+- `[preview]`
 
 TOML は小さなサブセットだけを受け付けます。
 
@@ -78,6 +82,16 @@ size = 13
 
 [layout]
 paneBorderThickness = 2
+
+[fileHistory]
+enabled = true
+maxEntries = 100
+
+[vim]
+enabled = true
+
+[preview]
+fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"]
 
 [shortcuts]
 reload = "f5"
@@ -107,6 +121,8 @@ cutItems = "ctrl+x"
 pasteItems = "ctrl+v"
 pasteAsText = "ctrl+shift+v"
 selectAll = "ctrl+a"
+undoFileOperation = "ctrl+z"
+redoFileOperation = "ctrl+y"
 
 # [startup]
 # layout = "single"
@@ -432,11 +448,47 @@ openTerminal = "ctrl+shift+t"
 | `quit` | `ctrl+q` | アプリを終了する（セッションを保存しターミナルを破棄）。ターミナルペインにフォーカスがある間はシェルの `Ctrl+Q` を優先するため無視されます。`Alt+F4` は常にウィンドウを閉じます。 |
 | `editConfig` | `ctrl+,` | `config.toml` をエディターで開く（エディター設定のコマンド → OS の `.toml` 関連付け → メモ帳の順）。 |
 | `showProperties` | `alt+enter` | 選択項目（未選択時は現在のフォルダー）の Windows プロパティダイアログを表示。 |
-| `quickPreview` | `space` | ファイルペインに重ねるクイックプレビューを開閉（テキスト・画像・フォルダーの中身）。PageUp / PageDown でスクロール、Space・Esc・Enter・Tab で閉じます。枠は開いた時点の項目に紐づくため、選択が別の項目に移ったとき（上下キー・Home / End・検索・再読み込みなど）、フォルダー・タブ・アクティブペインが切り替わったとき、名前変更・新規ファイル・新規フォルダーのインライン編集を始める前にも閉じます。ターミナルや検索ボックスへのフォーカス移動では閉じません。テキストはマウスで範囲選択でき、Ctrl+C でコピーできます。フォルダーの一覧は最大 500 件（列挙した先頭 5,000 件を並べ替えて表示）です。テキスト入力欄にフォーカスがあるときやタイプ先頭選択の入力中は無効です。 |
+| `quickPreview` | `space` | 対応するテキストファイルを内蔵エディターで開くか、ファイルペインに重ねる読み取り専用クイックプレビューを開閉します。クイックプレビューは PageUp / PageDown でスクロール、Space・Esc・Enter・Tab や選択変更で閉じます。フォルダーは列挙した先頭5,000件を名前順に並べ、最大500件を表示します。入力欄・タイプ先頭選択の入力中は無効です。 |
+| `undoFileOperation` | `ctrl+z` | 直前の取り消し可能なファイル操作を取り消す。 |
+| `redoFileOperation` | `ctrl+y` | 取り消したファイル操作をやり直す。 |
 
 `toggleTerminal` には `` ` ``（バッククォート）キー、タブ切替には `[` / `]` キーが使えます。
 
 2 つのアクションが同じショートカットになる場合、後から来た衝突設定を無視し、ステータス警告を表示します。
+
+### `[fileHistory]`
+
+移動・名前変更履歴のログを制御します。`enabled = false` で新規出力を停止し、`maxEntries` は直近の操作件数（正の整数）を指定します。複数項目の一括移動は1件です。取り消し履歴は起動中のみ保持され、移動ログの有効・無効とは独立します。Undo は同一ボリューム内の安全に逆操作できる移動・名前変更に対応し、上書き・結合・競合・結果不明の操作は対象外です。
+
+### `[vim]`
+
+`enabled = true` でファイル一覧の Vim キーバインドを有効にします。既存のキーボードショートカットやテキスト入力、ターミナルに割り当てられた操作が優先されます。
+
+| キー | ファイル一覧での操作 |
+| --- | --- |
+| `h` / `l` | 親フォルダー / 選択フォルダーを開く |
+| `j` / `k` | 下 / 上の項目へ |
+| `gg` / `G` | 先頭 / 末尾へ |
+| `yy` / `x` / `p` | コピー / 切り取り / 貼り付け |
+| `dd` / `r` / `o` | ゴミ箱へ移動 / 名前変更 / 新規作成 |
+| `u` / `Ctrl+r` | ファイル操作の取り消し / やり直し |
+| `gt` / `gT` | 次 / 前のタブ |
+| `/` | 検索欄へ |
+
+Space で 1 MiB 以下の編集可能な UTF-8 テキストをノーマルモードで開きます。`i` / `a` / `o` で文字入力、Esc でノーマルモードへ戻り、ノーマルモード中の Esc で閉じます。ノーマルモードでは `hjkl`、`w`、`b`、`gg`、`G`、`dd`、`yy`、`p`、`v`、`V`、`/`、`n`、`N`、`u`、`Ctrl+r` が使えます。`:w`、`:wq`、`:q`、`:q!` は保存・終了コマンドです。UTF-8 BOM と LF / CRLF を維持します。外部変更が発生したファイルは保存を中断し、未保存の変更がある場合は終了前に確認します。対象外のファイルは従来の読み取り専用クイックプレビューで開きます。
+
+### `[preview]`
+
+`fields` は下部に固定表示するファイル情報の順序を指定する配列です。省略した項目は非表示になります。`fields = []` でファイル情報を非表示にできます。
+
+| フィールド | 表示内容 |
+| --- | --- |
+| `name`, `kind`, `size`, `location` | ファイル名、種類、サイズ、場所 |
+| `created`, `modified` | 作成日時、更新日時（分単位） |
+| `access`, `owner`, `attributes` | アクセス権、所有者、属性 |
+| `encoding`, `newline` | 検出されたテキストのエンコード、改行コード |
+
+権限列とアクセス権表示は Windows の現在のユーザーの ACL によるアクセス判定、WSL の POSIX モードを使用します。WSL の権限取得では選択した信頼済みディストリビューションの `/usr/bin/stat` を既定のユーザーで起動します。シェル展開を行わず、取得時間を制限しています。Windows のリモート共有や取得不能な権限は `—` と表示します。
 
 ### `[terminal]`
 

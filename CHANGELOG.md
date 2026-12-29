@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### File panes and previews
+
+- Added bounded move and rename history, with session-local undo and redo for verified same-volume moves and renames.
+- Active sort headers display their direction, Ctrl-click deselects individual items, and file dates use minute precision. The Permission column displays Windows ACL-based access or actual POSIX permission modes for WSL files.
+- Preview metadata is pinned below source and rendered content, with configurable field order and visibility. Added Markdown callouts, GitHub-style local code highlighting, and name-sorted folder previews.
+- Added Vim file-list bindings and an in-pane editor for eligible UTF-8 files up to 1 MiB. Enter retains the existing OS open action.
+
 ### Performance and responsiveness
 
 - File-list association icons and icon-view thumbnails share a single background work slot. Pending requests follow realized cells and are discarded when hidden, unloaded or recycled. Cached icons appear immediately, and new listing image work pauses during file drags, including drops onto the terminal. Terminal path insertion no longer reloads every visible file pane.

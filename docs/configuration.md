@@ -18,6 +18,7 @@ The executable directory also contains a `data` folder for generated data. Each 
 | --- | --- | --- |
 | PDF preview image cache (200 entries max) | `data/pdf-cache/` | `%LOCALAPPDATA%\tfx\pdf-cache` |
 | Crash log | `data/logs/crash.log` | `%APPDATA%\tfx\crash.log` |
+| Move/rename history | `data/logs/file-moves.jsonl` | `%LOCALAPPDATA%\tfx\logs\file-moves.jsonl` |
 
 Existing AppData is left in place without automatic migration. New executable-side caches are built on demand. Git and user-command remembered approvals remain in their private per-user stores under `%LOCALAPPDATA%\Tfx`. WebView2 user data for the shared terminal and HTML/Markdown preview stays under `%LOCALAPPDATA%\tfx\WebView2`, because the terminal relies on trusted browser state.
 
@@ -51,6 +52,9 @@ Not applied live:
 - `[shortcuts]`
 - `[terminal]`
 - `[openWith]`
+- `[fileHistory]`
+- `[vim]`
+- `[preview]`
 
 The loader intentionally accepts a small TOML subset:
 
@@ -78,6 +82,16 @@ size = 13
 
 [layout]
 paneBorderThickness = 2
+
+[fileHistory]
+enabled = true
+maxEntries = 100
+
+[vim]
+enabled = true
+
+[preview]
+fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"]
 
 [shortcuts]
 reload = "f5"
@@ -107,6 +121,8 @@ cutItems = "ctrl+x"
 pasteItems = "ctrl+v"
 pasteAsText = "ctrl+shift+v"
 selectAll = "ctrl+a"
+undoFileOperation = "ctrl+z"
+redoFileOperation = "ctrl+y"
 
 # [startup]
 # layout = "single"
@@ -431,11 +447,27 @@ The two toolbar toggles and shortcuts are independent. Turning both off shows on
 | `quit` | `ctrl+q` | Quit the application (saves the session and tears down the terminal). Ignored while the terminal pane is focused so the shell keeps `Ctrl+Q`; `Alt+F4` always closes the window. |
 | `editConfig` | `ctrl+,` | Open `config.toml` in an editor (Editor Settings... command → OS `.toml` association → Notepad). |
 | `showProperties` | `alt+enter` | Show the Windows properties dialog for the selected item (or the current folder when nothing is selected). |
-| `quickPreview` | `space` | Open / close the quick preview panel laid over the file panes (text, image, or a folder's entries). PageUp / PageDown scroll the panel, and Space, Esc, Enter or Tab closes it. The panel is tied to the item it was opened for, so it also closes when the selection moves to another item (Up / Down, Home / End, a search or reload), and when the folder, the tab or the active pane changes, and before rename / new file / new folder start inline editing. Moving focus to the terminal or the search box does not close it. The text can be selected with the mouse and copied with Ctrl+C. Folder listings show at most 500 entries (sorted from the first 5,000 enumerated). Ignored while a text field has focus and during type-ahead input. |
+| `quickPreview` | `space` | Open eligible text files in the in-pane editor; otherwise toggle read-only quick preview. PageUp / PageDown scroll quick preview. Space, Esc, Enter, Tab or a selection change closes quick preview. Folder listings sort the first 5,000 enumerated entries by name and show up to 500. Ignored during text field input or type-ahead. |
+| `undoFileOperation` | `ctrl+z` | Undo the most recent reversible file operation. |
+| `redoFileOperation` | `ctrl+y` | Redo an undone file operation. |
 
 The `` ` `` (backtick / grave) key token is accepted for `toggleTerminal`; `[` and `]` are accepted for the tab-cycle shortcuts.
 
 If two actions resolve to the same shortcut, the later conflicting override is ignored and tfx reports a status warning.
+
+### `[fileHistory]`
+
+`enabled = false` stops new move/rename log entries. `maxEntries` is the positive number of most recent operations retained. A multi-item operation counts as one entry. Undo history is separate and available only during the current session, for verified same-volume moves and renames without replacements, merges or conflicts.
+
+### `[vim]`
+
+Enable Vim file-list bindings with `enabled = true`. Configured shortcuts, native input fields and terminal input retain priority. File-list keys include `hjkl`, `gg`, `G`, `yy`, `x`, `p`, `dd`, `r`, `o`, `u`, `Ctrl+r`, `gt`, `gT`, and `/`.
+
+Space opens an eligible UTF-8 text file (at most 1 MiB) in the in-pane editor's Normal mode. Use `i`, `a` or `o` for Insert mode, Escape to return to Normal mode, and Escape in Normal mode to close the editor. Supported commands include `hjkl`, `w`, `b`, `gg`, `G`, `dd`, `yy`, `p`, `v`, `V`, `/`, `n`, `N`, `u`, `Ctrl+r`, `:w`, `:wq`, `:q`, and `:q!`. The editor preserves UTF-8 BOM and uniform LF/CRLF line endings, rejects conflicting external changes, and prompts before discarding unsaved edits. Other items use the read-only quick preview.
+
+### `[preview]`
+
+The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `attributes`, `encoding`, and `newline`. The Permission column and the `access` field show ACL-based access for the current Windows user or actual POSIX mode for WSL paths. WSL mode retrieval invokes the selected trusted distribution's `/usr/bin/stat` as its default user, with no shell expansion and bounded execution time. Remote Windows shares and unavailable values appear as `—`.
 
 ### `[terminal]`
 

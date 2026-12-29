@@ -66,7 +66,8 @@ tfx for Windows は、キーボード操作を重視した Windows 向けのダ�
 | Key | Action |
 | --- | --- |
 | `Enter` | 選択ファイルを開く / 選択フォルダーへ入る |
-| `Space` | ファイルペインに重ねるクイックプレビュー（Space / Esc / Enter / Tab で閉じる。上下キーなどで選択が移っても閉じる） |
+| `Space` | 対応するテキストを内蔵 Vim エディターで開く / その他はクイックプレビュー |
+| `Ctrl + Z` / `Ctrl + Y` | ファイル操作を元に戻す / やり直す |
 | `Backspace` | 親フォルダーへ移動 |
 | `Alt + Left` / `Alt + Right` | 戻る / 進む |
 | `Alt + Up` / `Backspace` | 親フォルダーへ移動 |
@@ -98,6 +99,8 @@ tfx for Windows は、キーボード操作を重視した Windows 向けのダ�
 | `Ctrl + Shift + I` | 現在のプレビューで画像（ローカル / 外部）を読み込む（表示可能なとき） |
 | `Ctrl + Shift + X` | アクティブな段の左右ペイン入れ替え（垂直分割時） |
 | `Esc` | rename / search / address edit のキャンセル |
+
+ファイル一覧の Vim キーバインド、内蔵エディター、移動履歴ログ、プレビュー下部のファイル情報表示は [設定ガイド](docs/configuration.ja.md) を参照。
 
 ---
 
