@@ -28,6 +28,12 @@ public sealed class AppConfig
     public Dictionary<string, Color> Colors { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, double> Opacity { get; } = new(StringComparer.OrdinalIgnoreCase);
     public double PaneBorderThickness { get; private set; } = 2;
+    public bool FileHistoryEnabled { get; private set; } = true;
+    public int FileHistoryMaxEntries { get; private set; } = 100;
+    public bool VimEnabled { get; private set; } = true;
+    private static readonly string[] DefaultPreviewFields =
+        ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"];
+    public IReadOnlyList<string> PreviewFields { get; private set; } = DefaultPreviewFields;
     public Dictionary<string, AppShortcut> Shortcuts { get; } = new(StringComparer.OrdinalIgnoreCase);
     public TerminalConfig Terminal { get; } = new();
     public Dictionary<string, string> OpenWith { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -138,6 +144,20 @@ public sealed class AppConfig
             var key = UnquoteKey(line[..equals].Trim());
             var value = line[(equals + 1)..].Trim();
 
+            if (section.Equals("preview", StringComparison.OrdinalIgnoreCase)
+                && key.Equals("fields", StringComparison.OrdinalIgnoreCase)
+                && value.StartsWith('[') && !value.EndsWith(']'))
+            {
+                // The field order may span several lines in the configuration.
+                while (lineIndex + 1 < lines.Length && !value.EndsWith(']'))
+                {
+                    var next = StripComment(lines[lineIndex + 1]).Trim();
+                    if (next.StartsWith('[')) break;
+                    lineIndex++;
+                    value += " " + next;
+                }
+            }
+
             if (section.Length == 0 && key.Equals("version", StringComparison.OrdinalIgnoreCase))
             {
                 versionSeen = true;
@@ -194,6 +214,24 @@ public sealed class AppConfig
                     {
                         config.AddError($"Invalid shortcut for {key}: {shortcutError ?? value}");
                     }
+                    break;
+                case "filehistory" when key.Equals("enabled", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseBool(value, out var historyEnabled)) config.FileHistoryEnabled = historyEnabled;
+                    else config.AddError($"Invalid fileHistory.enabled: {value}");
+                    break;
+                case "filehistory" when key.Equals("maxEntries", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseInt(value, out var maxEntries) && maxEntries > 0) config.FileHistoryMaxEntries = maxEntries;
+                    else config.AddError($"Invalid fileHistory.maxEntries: {value}");
+                    break;
+                case "vim" when key.Equals("enabled", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseBool(value, out var vimEnabled)) config.VimEnabled = vimEnabled;
+                    else config.AddError($"Invalid vim.enabled: {value}");
+                    break;
+                case "preview" when key.Equals("fields", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseStringArray(value, out var fields)
+                        && fields.All(field => DefaultPreviewFields.Contains(field, StringComparer.OrdinalIgnoreCase)))
+                        config.PreviewFields = fields.Select(field => field.ToLowerInvariant()).Distinct().ToArray();
+                    else config.AddError($"Invalid preview.fields: {value}");
                     break;
                 case "terminal":
                     ParseTerminal(config, key, value);
@@ -757,6 +795,10 @@ public sealed class AppConfig
             current.Append(ch);
         }
 
+        if (current.ToString().Trim().Length == 0 && parsed.Count > 0)
+        {
+            return true;
+        }
         if (!TryParseString(current.ToString().Trim(), out var last))
         {
             return false;
@@ -848,6 +890,16 @@ public sealed class AppConfig
         [layout]
         paneBorderThickness = 2  # width in device-independent pixels (1–8)
 
+        [fileHistory]
+        enabled = true
+        maxEntries = 100
+
+        [vim]
+        enabled = true
+
+        [preview]
+        fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"]
+
         # Windows-native shortcuts.
         [shortcuts]
         reload = "f5"
@@ -887,6 +939,8 @@ public sealed class AppConfig
         quit = "ctrl+q"
         editConfig = "ctrl+,"
         quickPreview = "space"
+        undoFileOperation = "ctrl+z"
+        redoFileOperation = "ctrl+y"
 
         # Startup layout:
         # [startup]

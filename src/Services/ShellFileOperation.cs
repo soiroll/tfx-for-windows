@@ -33,7 +33,8 @@ internal static class ShellFileOperation
         string destinationFolder,
         bool move,
         bool renameOnCollision,
-        out bool aborted)
+        out bool aborted,
+        Action<int, int, string?, uint>? onMoved = null)
     {
         aborted = false;
         if (sources.Count == 0)
@@ -66,14 +67,15 @@ internal static class ShellFileOperation
             var items = new List<object>();
             try
             {
-                foreach (var source in sources)
+                for (var index = 0; index < sources.Count; index++)
                 {
+                    var source = sources[index];
                     SHCreateItemFromParsingName(source, IntPtr.Zero, ref iidShellItem, out var srcObj);
                     items.Add(srcObj);
                     var srcItem = (IShellItem)srcObj;
                     if (move)
                     {
-                        op.MoveItem(srcItem, destItem, null, IntPtr.Zero);
+                        QueueMove(op, srcItem, destItem, source, index, onMoved);
                     }
                     else
                     {
@@ -126,7 +128,8 @@ internal static class ShellFileOperation
         IntPtr ownerHwnd,
         IReadOnlyList<string> sources,
         string destinationFolder,
-        out bool aborted)
+        out bool aborted,
+        Action<int, int, string?, uint>? onMoved = null)
     {
         aborted = false;
         if (sources.Count == 0)
@@ -152,8 +155,9 @@ internal static class ShellFileOperation
 
             var binItems = EnumerateRecycleBinItems(items);
             var missing = new List<string>();
-            foreach (var source in sources)
+            for (var index = 0; index < sources.Count; index++)
             {
+                var source = sources[index];
                 IShellItem srcItem;
                 if (FsHelpers.IsRecycleBinPath(source))
                 {
@@ -170,7 +174,7 @@ internal static class ShellFileOperation
                     items.Add(srcObj);
                     srcItem = (IShellItem)srcObj;
                 }
-                op.MoveItem(srcItem, destItem, null, IntPtr.Zero);
+                QueueMove(op, srcItem, destItem, source, index, onMoved);
             }
 
             if (missing.Count > 0)
@@ -201,6 +205,84 @@ internal static class ShellFileOperation
                 Marshal.FinalReleaseComObject(op);
             }
         }
+    }
+
+    private static void QueueMove(IFileOperation operation, IShellItem source, IShellItem destination,
+        string sourcePath, int index, Action<int, int, string?, uint>? onMoved)
+    {
+        if (onMoved is null)
+        {
+            operation.MoveItem(source, destination, null, IntPtr.Zero);
+            return;
+        }
+
+        var sink = new MoveProgressSink(sourcePath, (result, path, flags) => onMoved(index, result, path, flags));
+        IntPtr pointer;
+        try { pointer = Marshal.GetComInterfaceForObject(sink, typeof(IFileMoveProgressSink)); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidCastException or COMException or NotSupportedException)
+        {
+            // A progress sink is for observation. A failure to attach it must
+            // not prevent the requested move; its observed outcome stays unknown.
+            operation.MoveItem(source, destination, null, IntPtr.Zero);
+            return;
+        }
+        try { operation.MoveItem(source, destination, null, pointer); }
+        finally { Marshal.Release(pointer); }
+    }
+
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.None)]
+    private sealed class MoveProgressSink(string sourcePath, Action<int, string?, uint> report) : IFileMoveProgressSink
+    {
+        private IntPtr _topLevelItem;
+        private uint _preMoveFlags;
+
+        public int StartOperations() => 0;
+        public int FinishOperations(int result) => 0;
+        public int PreRenameItem(uint flags, IntPtr item, string? name) => 0;
+        public int PostRenameItem(uint flags, IntPtr item, string? name, int result, IntPtr created) => 0;
+        public int PreMoveItem(uint flags, IntPtr item, IntPtr destination, string? name)
+        {
+            if (IsSourceItem(item))
+            {
+                _topLevelItem = item;
+                _preMoveFlags = flags;
+            }
+            return 0;
+        }
+
+        public int PostMoveItem(uint flags, IntPtr item, IntPtr destination, string? name, int result, IntPtr created)
+        {
+            // Folder moves may have callbacks for descendants. Only report the
+            // requested top-level item, using the actual new shell item's path.
+            if (item != IntPtr.Zero && (item == _topLevelItem || IsSourceItem(item)))
+                report(result, ReadPath(created), flags | _preMoveFlags);
+            return 0;
+        }
+
+        private bool IsSourceItem(IntPtr item) => ReadPath(item) is { } path && FsHelpers.SamePath(path, sourcePath);
+
+        private static string? ReadPath(IntPtr item)
+        {
+            if (item == IntPtr.Zero) return null;
+            try
+            {
+                ((IShellItem)Marshal.GetObjectForIUnknown(item)).GetDisplayName(SIGDN_FILESYSPATH, out var path);
+                return path;
+            }
+            catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException) { return null; }
+        }
+
+        public int PreCopyItem(uint flags, IntPtr item, IntPtr destination, string? name) => 0;
+        public int PostCopyItem(uint flags, IntPtr item, IntPtr destination, string? name, int result, IntPtr created) => 0;
+        public int PreDeleteItem(uint flags, IntPtr item) => 0;
+        public int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr created) => 0;
+        public int PreNewItem(uint flags, IntPtr destination, string? name) => 0;
+        public int PostNewItem(uint flags, IntPtr destination, string? name, string? template, uint attributes, int result, IntPtr created) => 0;
+        public int UpdateProgress(uint total, uint completed) => 0;
+        public int ResetTimer() => 0;
+        public int PauseTimer() => 0;
+        public int ResumeTimer() => 0;
     }
 
     /// <summary>
@@ -348,7 +430,7 @@ internal static class ShellFileOperation
         // pfopsItem is an IFileOperationProgressSink*. It MUST be marshaled as a
         // raw pointer (IntPtr) — declaring it as `object` makes COM interop marshal
         // it as a VARIANT, corrupting the call's ABI and crashing with an access
-        // violation. We never use a sink, so callers pass IntPtr.Zero.
+        // violation. When tracking a move we pass the CCW's interface pointer.
         void MoveItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszNewName, IntPtr pfopsItem);
         [PreserveSig] int MoveItems(object punkItems, IShellItem psiDestinationFolder);
         void CopyItem(IShellItem psiItem, IShellItem psiDestinationFolder, [MarshalAs(UnmanagedType.LPWStr)] string? pszCopyName, IntPtr pfopsItem);
@@ -392,4 +474,30 @@ internal static class ShellFileOperation
         [PreserveSig] int Reset();
         [PreserveSig] int Clone(out IEnumShellItems ppenum);
     }
+}
+
+// IFileOperationProgressSink's actual native vtable. Raw IShellItem pointers
+// preserve the ABI and are converted only when reading the callback's paths.
+[ComVisible(true)]
+[Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IFileMoveProgressSink
+{
+    [PreserveSig] int StartOperations();
+    [PreserveSig] int FinishOperations(int result);
+    [PreserveSig] int PreRenameItem(uint flags, IntPtr item, [MarshalAs(UnmanagedType.LPWStr)] string? name);
+    [PreserveSig] int PostRenameItem(uint flags, IntPtr item, [MarshalAs(UnmanagedType.LPWStr)] string? name, int result, IntPtr created);
+    [PreserveSig] int PreMoveItem(uint flags, IntPtr item, IntPtr destination, [MarshalAs(UnmanagedType.LPWStr)] string? name);
+    [PreserveSig] int PostMoveItem(uint flags, IntPtr item, IntPtr destination, [MarshalAs(UnmanagedType.LPWStr)] string? name, int result, IntPtr created);
+    [PreserveSig] int PreCopyItem(uint flags, IntPtr item, IntPtr destination, [MarshalAs(UnmanagedType.LPWStr)] string? name);
+    [PreserveSig] int PostCopyItem(uint flags, IntPtr item, IntPtr destination, [MarshalAs(UnmanagedType.LPWStr)] string? name, int result, IntPtr created);
+    [PreserveSig] int PreDeleteItem(uint flags, IntPtr item);
+    [PreserveSig] int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr created);
+    [PreserveSig] int PreNewItem(uint flags, IntPtr destination, [MarshalAs(UnmanagedType.LPWStr)] string? name);
+    [PreserveSig] int PostNewItem(uint flags, IntPtr destination, [MarshalAs(UnmanagedType.LPWStr)] string? name,
+        [MarshalAs(UnmanagedType.LPWStr)] string? template, uint attributes, int result, IntPtr created);
+    [PreserveSig] int UpdateProgress(uint total, uint completed);
+    [PreserveSig] int ResetTimer();
+    [PreserveSig] int PauseTimer();
+    [PreserveSig] int ResumeTimer();
 }

@@ -999,6 +999,7 @@ public partial class MainWindow
         var originalListingPath = GetCurrentPath(grid);
         var originalGeneration = ListingGeneration(renamedPane);
         var caseOnly = string.Equals(newName, currentName, StringComparison.OrdinalIgnoreCase);
+        var movement = new FileMovement("Rename", [(source, target)], canPrepare: !caseOnly);
         SubmitFileJob("Rename", [source], target, () =>
         {
             if (!caseOnly && (File.Exists(target) || Directory.Exists(target)))
@@ -1007,6 +1008,7 @@ public partial class MainWindow
                 Directory.Move(source, target);
             else
                 File.Move(source, target);
+            movement.RecordMove(0, target);
             return true;
         }, () =>
         {
@@ -1031,7 +1033,7 @@ public partial class MainWindow
             {
                 Reload(grid, newName);
             }
-        }, destructive: true);
+        }, destructive: true, movement: movement);
     }
 
     /// <summary>

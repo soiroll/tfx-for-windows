@@ -61,6 +61,14 @@ public partial class MainWindow
             return;
         }
 
+        if (Keyboard.Modifiers == ModifierKeys.Control && grid.SelectedItems.Contains(item))
+        {
+            grid.SelectedItems.Remove(item);
+            ClearPendingFileDrag();
+            e.Handled = true;
+            return;
+        }
+
         _pendingFileDragItem = item;
         var selectedItems = SelectedItems(grid).Where(i => !i.IsParent).ToArray();
         var itemAlreadySelected = selectedItems.Contains(item);
@@ -463,12 +471,18 @@ public partial class MainWindow
         var sourcesCopy = sources.ToArray();
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         var fromRecycleBin = sourcesCopy.Any(FsHelpers.IsRecycleBinPath);
+        var movement = fromRecycleBin || move
+            ? new FileMovement("Move", sourcesCopy.Select(source => (source,
+                FsHelpers.IsRecycleBinPath(source) ? null : Path.Combine(destination, Path.GetFileName(source)))),
+                canPrepare: !fromRecycleBin)
+            : null;
+        Action<int, int, string?, uint>? report = movement is null ? null : movement.RecordShellMove;
         return SubmitFileJob(fromRecycleBin || move ? "Move" : "Copy", sourcesCopy, destination, () =>
         {
             bool aborted;
             var started = fromRecycleBin
-                ? ShellFileOperation.MoveFromRecycleBin(hwnd, sourcesCopy, destination, out aborted)
-                : ShellFileOperation.CopyOrMove(hwnd, sourcesCopy, destination, move, renameOnCollision, out aborted);
+                ? ShellFileOperation.MoveFromRecycleBin(hwnd, sourcesCopy, destination, out aborted, report)
+                : ShellFileOperation.CopyOrMove(hwnd, sourcesCopy, destination, move, renameOnCollision, out aborted, report);
             if (!started || aborted) return false;
             if (!fromRecycleBin && !move) return true;
 
@@ -486,7 +500,7 @@ public partial class MainWindow
                 catch (DirectoryNotFoundException) { }
             }
             return true;
-        }, destructive: fromRecycleBin || move);
+        }, destructive: fromRecycleBin || move, movement: movement);
     }
 
     /// <summary>
