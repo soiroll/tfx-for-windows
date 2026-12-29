@@ -32,7 +32,7 @@ public sealed class AppConfig
     public int FileHistoryMaxEntries { get; private set; } = 100;
     public bool VimEnabled { get; private set; } = true;
     private static readonly string[] DefaultPreviewFields =
-        ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"];
+        ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "encoding", "newline"];
     public IReadOnlyList<string> PreviewFields { get; private set; } = DefaultPreviewFields;
     public Dictionary<string, AppShortcut> Shortcuts { get; } = new(StringComparer.OrdinalIgnoreCase);
     public TerminalConfig Terminal { get; } = new();
@@ -229,7 +229,7 @@ public sealed class AppConfig
                     break;
                 case "preview" when key.Equals("fields", StringComparison.OrdinalIgnoreCase):
                     if (TryParseStringArray(value, out var fields)
-                        && fields.All(field => DefaultPreviewFields.Contains(field, StringComparer.OrdinalIgnoreCase)))
+                        && fields.All(field => field.Equals("attributes", StringComparison.OrdinalIgnoreCase) || DefaultPreviewFields.Contains(field, StringComparer.OrdinalIgnoreCase)))
                     {
                         var normalized = fields.Select(field => field.ToLowerInvariant()).Distinct().ToList();
                         if (normalized.Contains("size") && !normalized.Contains("dimensions"))
@@ -903,7 +903,7 @@ public sealed class AppConfig
         enabled = true
 
         [preview]
-        fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"]
+        fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
 
         # Windows-native shortcuts.
         [shortcuts]

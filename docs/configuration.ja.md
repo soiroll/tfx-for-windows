@@ -91,7 +91,7 @@ maxEntries = 100
 enabled = true
 
 [preview]
-fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"]
+fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
 
 [shortcuts]
 reload = "f5"
@@ -486,10 +486,10 @@ Space で 1 MiB 以下の編集可能な UTF-8 テキストをノーマルモー
 | `name`, `kind`, `size`, `location` | ファイル名、種類、サイズ、場所 |
 | `dimensions` | 画像の元の幅と高さ。`size` を指定すると寸法も表示します。 |
 | `created`, `modified` | 作成日時、更新日時（分単位） |
-| `access`, `owner`, `attributes` | アクセス権、所有者、属性 |
+| `access`, `owner` | アクセス権、所有者 |
 | `encoding`, `newline` | 検出されたテキストのエンコード、改行コード |
 
-権限列とアクセス権表示は Windows の現在のユーザーの ACL によるアクセス判定、WSL の POSIX モードを使用します。WSL の権限取得では選択した信頼済みディストリビューションの `/usr/bin/stat` を既定のユーザーで起動します。シェル展開を行わず、取得時間を制限しています。Windows のリモート共有や取得不能な権限は `—` と表示します。
+権限列とアクセス権表示は Windows の実行プロセスのトークンに対する ACL 判定、WSL の POSIX モードを使用します。Windows のプレビューでは属性列と権限列を組み合わせて `-rw-rw- Full` のように表示します。属性の文字列は Windows のファイル属性から作られ、POSIX モードや ACL 権限そのものではありません。権限の要約は個別の ACL 権限をすべて列挙するものではなく、後続の操作の成功も保証しません。従来の `attributes` 設定は受け付けますが、プレビューには表示しません。WSL の権限取得では選択した信頼済みディストリビューションの `/usr/bin/stat` を既定のユーザーで起動します。シェル展開を行わず、取得時間を制限しています。Windows のリモート共有や取得不能な権限は `—` と表示します。
 
 ### `[terminal]`
 

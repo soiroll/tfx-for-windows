@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Tfx.Core\Tfx.Core.csproj" />
+    <Compile Include="..\src\Services\WindowsAccessFormatter.cs" Link="WindowsAccessFormatter.cs" />
     <Compile Include="..\src\Services\PortableDataPaths.cs" Link="PortableDataPaths.cs" />
     <Compile Include="..\src\Services\WindowsFileIdentity.cs" Link="WindowsFileIdentity.cs" />
     <Compile Include="..\src\Services\ReversibleFileMove.cs" Link="ReversibleFileMove.cs" />

@@ -140,12 +140,13 @@ internal static class FilePermissionReader
                         ref mapping, privileges, ref length, out var granted, out var allowed))
                     return FilePermissionInfo.Unavailable;
                 if (!allowed) return new("None", "None");
-                if ((granted & FileAllAccess) == FileAllAccess) return new("Full", "Full");
+                if ((granted & FileAllAccess) == FileAllAccess)
+                    return new("Full", WindowsAccessFormatter.Format(granted, allowed, isDirectory));
                 var label = ((granted & 1) != 0 ? "R" : "")
                     + ((granted & 2) != 0 ? "W" : "")
                     + ((granted & 32) != 0 ? "X" : "");
                 if (label.Length == 0) label = "None";
-                return new(label, label);
+                return new(label, WindowsAccessFormatter.Format(granted, allowed, isDirectory));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException

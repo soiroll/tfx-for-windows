@@ -91,7 +91,7 @@ maxEntries = 100
 enabled = true
 
 [preview]
-fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"]
+fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
 
 [shortcuts]
 reload = "f5"
@@ -467,7 +467,7 @@ Space opens an eligible UTF-8 text file (at most 1 MiB) in the in-pane editor's 
 
 ### `[preview]`
 
-The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `attributes`, `encoding`, and `newline`. The Permission column and the `access` field show ACL-based access for the current Windows user or actual POSIX mode for WSL paths. WSL mode retrieval invokes the selected trusted distribution's `/usr/bin/stat` as its default user, with no shell expansion and bounded execution time. Remote Windows shares and unavailable values appear as `—`.
+The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `encoding`, and `newline`. The Permission column and the `access` field show ACL-based access for the current Windows process token or actual POSIX mode for WSL paths. Windows preview access combines the existing attribute column text and the Permission column summary, for example `-rw-rw- Full`. The attribute text is derived from Windows file attributes and is not a POSIX mode or an ACL access check. The permission summary is based on the current process token and does not list all ACL rights. These results do not guarantee that a later operation will succeed. The legacy `attributes` field is accepted but no longer displayed. WSL continues to show the POSIX symbolic mode and octal value, such as `rw-r--r-- 644`. WSL mode retrieval invokes the selected trusted distribution's `/usr/bin/stat` as its default user, with no shell expansion and bounded execution time. Remote Windows shares and unavailable values appear as `—`.
 
 The `dimensions` field shows the original image width and height. When `size` is included without `dimensions`, dimensions follow it automatically.
 

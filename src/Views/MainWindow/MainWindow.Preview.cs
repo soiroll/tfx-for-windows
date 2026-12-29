@@ -409,9 +409,10 @@ public partial class MainWindow
                 "location" => (Loc.T("Location"), location ?? item.FullPath),
                 "created" => (Loc.T("Date created"), item.CreatedText),
                 "modified" => (Loc.T("Date modified"), item.ModifiedText),
-                "access" => (Loc.T("Access"), metadata.AccessText),
+                "access" => (Loc.T("Access"), WslGitPath.IsWslPath(item.FullPath) || ArchivePath.Contains(item.FullPath)
+                    ? metadata.AccessText
+                    : string.IsNullOrWhiteSpace(item.AttributeText) ? metadata.AccessText : $"{item.AttributeText} {metadata.AccessText}"),
                 "owner" => (Loc.T("Owner"), metadata.OwnerText),
-                "attributes" => (Loc.T("Attribute"), item.AttributeText),
                 "encoding" => (Loc.T("Encoding"), metadata.EncodingName),
                 "newline" => (Loc.T("Newline"), metadata.NewlineName),
                 _ => (null, null),
