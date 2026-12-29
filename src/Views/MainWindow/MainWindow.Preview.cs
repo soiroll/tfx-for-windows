@@ -82,8 +82,6 @@ public partial class MainWindow
         new MarkdownPipelineBuilder().UseAdvancedExtensions().DisableHtml().Build();
     private static readonly TimeSpan PreviewDebounce = TimeSpan.FromMilliseconds(120);
 
-    private const int MultiSelectionPreviewCap = 8;
-
     private FileItem? _previewItem;
     // Allows external (https) images for the *current* preview render only. Reset
     // on every UpdatePreview so the permission is never remembered — the user
@@ -249,7 +247,7 @@ public partial class MainWindow
         {
             _previewItem = null;
             UpdateRenderedToggleVisibility(null);
-            SetPreviewStatus("");
+            SetPreviewStatus(BuildMultiSelectionSummary(selection));
             MultiImagePreview.Visibility = Visibility.Visible;
             var security = BuildPreviewSecurityOptions();
             foreach (var selected in selection)
@@ -489,40 +487,7 @@ public partial class MainWindow
     private static string BuildMultiSelectionSummary(IReadOnlyList<FileItem> selection)
     {
         var totalSize = selection.Where(i => !i.IsDirectory).Sum(i => i.Size);
-        var header = Loc.F("{0} items selected ({1})", selection.Count, FileItem.FormatSize(totalSize));
-
-        var sb = new System.Text.StringBuilder();
-        sb.Append(header);
-
-        var shown = Math.Min(selection.Count, MultiSelectionPreviewCap);
-        for (var i = 0; i < shown; i++)
-        {
-            var item = selection[i];
-            sb.AppendLine();
-            sb.Append(item.Name);
-            sb.AppendLine();
-            sb.Append("  ");
-            sb.Append(item.Kind);
-            if (!item.IsDirectory && !string.IsNullOrEmpty(item.SizeText))
-            {
-                sb.Append("  /  ");
-                sb.Append(item.SizeText);
-            }
-            if (!string.IsNullOrEmpty(item.ModifiedText))
-            {
-                sb.Append("  /  ");
-                sb.Append(item.ModifiedText);
-            }
-        }
-
-        if (selection.Count > shown)
-        {
-            sb.AppendLine();
-            sb.AppendLine();
-            sb.Append(Loc.F("(+{0} more)", selection.Count - shown));
-        }
-
-        return sb.ToString();
+        return Loc.F("{0} items selected ({1})", selection.Count, FileItem.FormatSize(totalSize));
     }
 
     private void UpdateRenderedToggleVisibility(FileItem? item)
