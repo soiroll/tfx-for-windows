@@ -17,7 +17,9 @@ internal sealed record PreviewContent(
     string? Text,
     string? ExtraInfo,
     string? EncodingName = null,
-    string? NewlineName = null);
+    string? NewlineName = null,
+    int? Width = null,
+    int? Height = null);
 
 /// <summary>
 /// Preview-time security knobs for the various format-specific renderers.
@@ -38,8 +40,8 @@ internal static class PreviewLoader
 
         if (FsHelpers.IsImage(extension))
         {
-            var image = LoadImage(path, cancellationToken);
-            return new PreviewContent(PreviewKind.Image, image, null, null);
+            var (image, width, height) = LoadImage(path, cancellationToken);
+            return new PreviewContent(PreviewKind.Image, image, null, null, Width: width, Height: height);
         }
 
         if (FsHelpers.IsPdf(extension))
@@ -87,9 +89,13 @@ internal static class PreviewLoader
         return new PreviewContent(PreviewKind.None, null, null, null);
     }
 
-    private static BitmapSource LoadImage(string path, CancellationToken cancellationToken)
+    private static (BitmapSource Image, int Width, int Height) LoadImage(string path, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        using var stream = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+        var width = decoder.Frames[0].PixelWidth;
+        var height = decoder.Frames[0].PixelHeight;
         var image = new BitmapImage();
         image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad;
@@ -98,6 +104,6 @@ internal static class PreviewLoader
         image.EndInit();
         image.Freeze();
         cancellationToken.ThrowIfCancellationRequested();
-        return image;
+        return (image, width, height);
     }
 }

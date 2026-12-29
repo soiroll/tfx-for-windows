@@ -105,6 +105,7 @@ public partial class MainWindow
         public string OwnerText { get; set; } = item.OwnerText;
         public string? EncodingName { get; set; }
         public string? NewlineName { get; set; }
+        public string? Dimensions { get; set; }
     }
 
     private void SchedulePreviewUpdate(FileItem? item) =>
@@ -184,6 +185,8 @@ public partial class MainWindow
         // passes true for its explicit one-shot request.
         LoadImagesButton.Visibility = Visibility.Collapsed;
         ImagePreview.Visibility = Visibility.Collapsed;
+        MultiImagePreview.Visibility = Visibility.Collapsed;
+        MultiImagePreview.Children.Clear();
         TextPreview.Visibility = Visibility.Collapsed;
         TextPreview.Text = "";
         ImagePreview.Source = null;
@@ -246,7 +249,23 @@ public partial class MainWindow
         {
             _previewItem = null;
             UpdateRenderedToggleVisibility(null);
-            SetPreviewStatus(BuildMultiSelectionSummary(selection));
+            SetPreviewStatus("");
+            MultiImagePreview.Visibility = Visibility.Visible;
+            var security = BuildPreviewSecurityOptions();
+            foreach (var selected in selection)
+            {
+                if (token.IsCancellationRequested) return;
+                MultiImagePreview.Children.Add(new TextBlock { Text = selected.Name, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 4), Foreground = (Brush)FindResource("TfxForeground") });
+                if (selected.IsDirectory || !FsHelpers.IsImage(Path.GetExtension(selected.FullPath).ToLowerInvariant()) || ArchivePath.Contains(selected.FullPath)) continue;
+                try
+                {
+                    var image = await Task.Run(() => PreviewLoader.Load(selected.FullPath, security, token), token);
+                    if (token.IsCancellationRequested) return;
+                    if (image.Image is not null) MultiImagePreview.Children.Add(new Image { Source = image.Image, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 0, 8) });
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception ex) { MultiImagePreview.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap }); }
+            }
             return;
         }
 
@@ -302,6 +321,7 @@ public partial class MainWindow
 
             metadata.EncodingName = preview.EncodingName;
             metadata.NewlineName = preview.NewlineName;
+            metadata.Dimensions = preview.Width is { } width && preview.Height is { } height ? $"{width} × {height}" : null;
             RenderPreviewMetadata(metadata);
             if (preview.Kind != PreviewKind.Text && !string.IsNullOrEmpty(preview.ExtraInfo))
             {
@@ -387,6 +407,7 @@ public partial class MainWindow
                 "name" => ("", name),
                 "kind" => (Loc.T("Type"), item.Kind),
                 "size" => (Loc.T("Size"), item.SizeText),
+                "dimensions" => (Loc.T("Dimensions"), metadata.Dimensions),
                 "location" => (Loc.T("Location"), location ?? item.FullPath),
                 "created" => (Loc.T("Date created"), item.CreatedText),
                 "modified" => (Loc.T("Date modified"), item.ModifiedText),
@@ -397,7 +418,7 @@ public partial class MainWindow
                 "newline" => (Loc.T("Newline"), metadata.NewlineName),
                 _ => (null, null),
             };
-            if (label is null || (value is null && key is "encoding" or "newline"))
+            if (label is null || (value is null && key is "encoding" or "newline" or "dimensions"))
             {
                 continue;
             }

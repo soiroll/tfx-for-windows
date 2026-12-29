@@ -484,6 +484,7 @@ Space で 1 MiB 以下の編集可能な UTF-8 テキストをノーマルモー
 | フィールド | 表示内容 |
 | --- | --- |
 | `name`, `kind`, `size`, `location` | ファイル名、種類、サイズ、場所 |
+| `dimensions` | 画像の元の幅と高さ。`size` を指定すると寸法も表示します。 |
 | `created`, `modified` | 作成日時、更新日時（分単位） |
 | `access`, `owner`, `attributes` | アクセス権、所有者、属性 |
 | `encoding`, `newline` | 検出されたテキストのエンコード、改行コード |

@@ -94,6 +94,7 @@ internal static class Loc
         ["Owner"] = "所有者",
         ["Attribute"] = "属性",
         ["Permission"] = "権限",
+        ["Dimensions"] = "寸法",
         ["Location"] = "場所",
         ["Access"] = "アクセス権",
         ["Encoding"] = "エンコード",

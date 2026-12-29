@@ -32,7 +32,7 @@ public sealed class AppConfig
     public int FileHistoryMaxEntries { get; private set; } = 100;
     public bool VimEnabled { get; private set; } = true;
     private static readonly string[] DefaultPreviewFields =
-        ["name", "kind", "size", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"];
+        ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "attributes", "encoding", "newline"];
     public IReadOnlyList<string> PreviewFields { get; private set; } = DefaultPreviewFields;
     public Dictionary<string, AppShortcut> Shortcuts { get; } = new(StringComparer.OrdinalIgnoreCase);
     public TerminalConfig Terminal { get; } = new();
@@ -230,7 +230,12 @@ public sealed class AppConfig
                 case "preview" when key.Equals("fields", StringComparison.OrdinalIgnoreCase):
                     if (TryParseStringArray(value, out var fields)
                         && fields.All(field => DefaultPreviewFields.Contains(field, StringComparer.OrdinalIgnoreCase)))
-                        config.PreviewFields = fields.Select(field => field.ToLowerInvariant()).Distinct().ToArray();
+                    {
+                        var normalized = fields.Select(field => field.ToLowerInvariant()).Distinct().ToList();
+                        if (normalized.Contains("size") && !normalized.Contains("dimensions"))
+                            normalized.Insert(normalized.IndexOf("size") + 1, "dimensions");
+                        config.PreviewFields = normalized;
+                    }
                     else config.AddError($"Invalid preview.fields: {value}");
                     break;
                 case "terminal":

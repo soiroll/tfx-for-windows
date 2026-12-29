@@ -739,6 +739,7 @@
                             <StackPanel Margin="10,0,10,10">
                                 <Image x:Name="ImagePreview" Stretch="Uniform" Visibility="Collapsed" Margin="0,8,0,0"
                                        RenderOptions.BitmapScalingMode="HighQuality" />
+                                <StackPanel x:Name="MultiImagePreview" Visibility="Collapsed" />
                                 <TextBox x:Name="TextPreview" Background="{DynamicResource TfxInput}" Foreground="{DynamicResource TfxForeground}" BorderThickness="0" FontFamily="Consolas, Yu Gothic UI" TextWrapping="Wrap" AcceptsReturn="True" IsReadOnly="True" Visibility="Collapsed" Margin="0,8,0,0" />
                             </StackPanel>
                         </ScrollViewer>

@@ -469,6 +469,8 @@ Space opens an eligible UTF-8 text file (at most 1 MiB) in the in-pane editor's 
 
 The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `attributes`, `encoding`, and `newline`. The Permission column and the `access` field show ACL-based access for the current Windows user or actual POSIX mode for WSL paths. WSL mode retrieval invokes the selected trusted distribution's `/usr/bin/stat` as its default user, with no shell expansion and bounded execution time. Remote Windows shares and unavailable values appear as `—`.
 
+The `dimensions` field shows the original image width and height. When `size` is included without `dimensions`, dimensions follow it automatically.
+
 ### `[terminal]`
 
 Configures both the **external** terminal (toolbar button / `openTerminal` shortcut) and the appearance of the **built-in** terminal pane (`toggleTerminal`, default `Ctrl+J` / toolbar toggle).
