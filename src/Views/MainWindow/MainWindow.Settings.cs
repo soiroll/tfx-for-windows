@@ -277,6 +277,8 @@ public partial class MainWindow
         UpdateActivePane(_activeGrid);
         ApplyLocalization();
         SendTerminalOptionsUpdate();
+        if (PreviewHost.Visibility == Visibility.Visible)
+            UpdatePreview(ActiveSelectedItems().Where(i => !i.IsParent).ToArray(), treeFolderPath: _treePreviewPath);
 
         if (_config.Errors.Count > 0)
         {

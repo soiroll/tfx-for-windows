@@ -20,6 +20,14 @@ public partial class MainWindow
 
     private void Window_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
+        if (_editorSession is not null)
+        {
+            // Text composition (including IME input) is permitted only in the
+            // editor's insert mode or its command/search prompt.
+            if (HandleEditorTextInput(e.Text)) e.Handled = true;
+            return;
+        }
+
         var text = e.Text;
         if (string.IsNullOrEmpty(text) || text.Any(char.IsControl))
         {

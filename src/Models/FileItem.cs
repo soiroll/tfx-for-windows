@@ -73,6 +73,19 @@ public sealed class FileItem : INotifyPropertyChanged
     private string? _modifiedText;
     private string _ownerText = "";
     private string _attributeText = "";
+    private FilePermissionInfo _permission = FilePermissionInfo.Unavailable;
+    public string PermissionText => IsParent ? "" : _permission.ColumnText;
+    public string AccessText => IsParent ? "" : _permission.AccessText;
+
+    internal void SetPermission(FilePermissionInfo permission)
+    {
+        if (_permission == permission) return;
+        _permission = permission;
+        Raise(nameof(PermissionText));
+        Raise(nameof(AccessText));
+    }
+
+    internal void CopyPermissionFrom(FileItem source) => SetPermission(source._permission);
 
     public long Size
     {
@@ -129,6 +142,7 @@ public sealed class FileItem : INotifyPropertyChanged
         Modified = source.Modified;
         OwnerText = source.OwnerText;
         AttributeText = source.AttributeText;
+        SetPermission(source._permission);
     }
 
     /// <summary>
@@ -140,7 +154,8 @@ public sealed class FileItem : INotifyPropertyChanged
         Size != other.Size
         || Modified != other.Modified
         || !string.Equals(OwnerText, other.OwnerText, StringComparison.Ordinal)
-        || !string.Equals(AttributeText, other.AttributeText, StringComparison.Ordinal);
+        || !string.Equals(AttributeText, other.AttributeText, StringComparison.Ordinal)
+        || _permission != other._permission;
 
     private ImageSource? _thumbnail;
 
@@ -381,7 +396,7 @@ public sealed class FileItem : INotifyPropertyChanged
     }
 
     private static string FormatDate(DateTime value) =>
-        value == DateTime.MinValue ? "" : value.ToString("yyyy-MM-dd HH:mm:ss");
+        value == DateTime.MinValue ? "" : value.ToString("yyyy-MM-dd HH:mm");
 
     private static DateTime SafeWriteTime(FileSystemInfo info)
     {
@@ -393,7 +408,7 @@ public sealed class FileItem : INotifyPropertyChanged
         try { return info.CreationTime; } catch { return DateTime.MinValue; }
     }
 
-    private static string SafeOwner(FileSystemInfo info)
+    internal static string SafeOwner(FileSystemInfo info)
     {
         try
         {

@@ -433,6 +433,7 @@
                                 <DataGridTextColumn x:Name="LeftDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="LeftOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="LeftAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="LeftIconView" Visibility="Collapsed" ItemsSource="{Binding LeftItems}"
@@ -500,6 +501,7 @@
                                 <DataGridTextColumn x:Name="RightDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="RightOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="RightAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="RightIconView" Visibility="Collapsed" ItemsSource="{Binding RightItems}"
@@ -567,6 +569,7 @@
                                 <DataGridTextColumn x:Name="BottomLeftDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomLeftOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomLeftAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomLeftPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="BottomLeftIconView" Visibility="Collapsed" ItemsSource="{Binding BottomLeftItems}"
@@ -634,6 +637,7 @@
                                 <DataGridTextColumn x:Name="BottomRightDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomRightOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomRightAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomRightPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="BottomRightIconView" Visibility="Collapsed" ItemsSource="{Binding BottomRightItems}"
@@ -689,6 +693,9 @@
                                 <TextBlock x:Name="QuickPreviewTitle" Foreground="{DynamicResource TfxAccent}" TextTrimming="CharacterEllipsis" />
                             </DockPanel>
                         </Border>
+                        <TextBox x:Name="QuickEditorCommand" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="10,6"
+                                 AcceptsReturn="False" Background="{DynamicResource TfxInput}" Foreground="{DynamicResource TfxForeground}"
+                                 FontFamily="Consolas, Yu Gothic UI" />
                         <Grid>
                             <ScrollViewer x:Name="QuickPreviewScroll" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                                 <!-- Read-only TextBox so the text can be selected with the mouse and copied (Ctrl+C). -->
@@ -698,12 +705,16 @@
                                          Foreground="{DynamicResource TfxForeground}" FontFamily="Consolas, Yu Gothic UI" />
                             </ScrollViewer>
                             <Image x:Name="QuickPreviewImage" Margin="10" Stretch="Uniform" Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality" />
+                            <TextBox x:Name="QuickEditorText" Visibility="Collapsed" AcceptsReturn="True" AcceptsTab="True" IsReadOnly="True"
+                                     IsReadOnlyCaretVisible="True" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                     Background="{DynamicResource TfxInput}" Foreground="{DynamicResource TfxForeground}" BorderThickness="0"
+                                     Padding="10,6" FontFamily="Consolas, Yu Gothic UI" />
                         </Grid>
                     </DockPanel>
                 </Border>
             </Grid>
 
-            <Border x:Name="PreviewHost" Grid.Column="4" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="0,2,2,2" SnapsToDevicePixels="True">
+            <Border x:Name="PreviewHost" Grid.Column="4" Background="{DynamicResource TfxPanel}" BorderBrush="{DynamicResource TfxBorder}" BorderThickness="0,2,2,2" SnapsToDevicePixels="True" SizeChanged="PreviewHost_SizeChanged">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="10,8,8,4">
                         <ToggleButton x:Name="RenderedToggle" DockPanel.Dock="Left" Style="{StaticResource ToolbarToggleButton}" Click="RenderedToggle_Click" Content="&#xE7B3;" Visibility="Collapsed" />
@@ -712,11 +723,20 @@
                         <!-- Empty filler keeps the buttons left-docked; the "PREVIEW" label was removed. -->
                         <TextBlock x:Name="PreviewHeader" Foreground="{DynamicResource TfxMuted}" VerticalAlignment="Center" />
                     </DockPanel>
+                    <Border x:Name="PreviewInfoHost" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{DynamicResource TfxBorder}"
+                            BorderThickness="0,1,0,0" Padding="10,5">
+                        <ScrollViewer x:Name="PreviewInfoScroll" Focusable="True" PreviewMouseLeftButtonDown="PreviewScroll_PreviewMouseLeftButtonDown"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="260">
+                            <StackPanel>
+                                <Grid x:Name="PreviewMetadata" />
+                                <TextBlock x:Name="InfoPreview" Foreground="{DynamicResource TfxForeground}" TextWrapping="Wrap" Visibility="Collapsed" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
                     <Grid>
                         <ScrollViewer x:Name="PreviewScroll" Focusable="True" Background="Transparent"
                                       PreviewMouseLeftButtonDown="PreviewScroll_PreviewMouseLeftButtonDown">
                             <StackPanel Margin="10,0,10,10">
-                                <TextBlock x:Name="InfoPreview" Foreground="{DynamicResource TfxForeground}" TextWrapping="Wrap" />
                                 <Image x:Name="ImagePreview" Stretch="Uniform" Visibility="Collapsed" Margin="0,8,0,0"
                                        RenderOptions.BitmapScalingMode="HighQuality" />
                                 <TextBox x:Name="TextPreview" Background="{DynamicResource TfxInput}" Foreground="{DynamicResource TfxForeground}" BorderThickness="0" FontFamily="Consolas, Yu Gothic UI" TextWrapping="Wrap" AcceptsReturn="True" IsReadOnly="True" Visibility="Collapsed" Margin="0,8,0,0" />

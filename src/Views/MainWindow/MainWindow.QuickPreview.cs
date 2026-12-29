@@ -1,13 +1,13 @@
 using System.IO;
-using System.Text;
 using System.Windows;
 using System.Windows.Input;
 
 namespace Tfx;
 
 // yazi-style quick preview: Space opens a bordered panel laid over the file
-// panes showing the selected item (text, image, or a folder's entries). It is
-// independent of the preview pane. It is tied to the item it was opened for:
+// panes showing the selected item (text, image, or a folder's entries).
+// Eligible UTF-8 files instead open the inline editor, which pins its file until closed.
+// Read-only previews are independent of the preview pane and tied to selection:
 // PageUp / PageDown scroll the panel; Space, Esc, Enter, Tab, or anything that
 // moves the selection to another item (Up / Down, Home / End, a search or
 // reload), changes the folder, tab or active pane closes it. Moving focus to the
@@ -16,9 +16,6 @@ namespace Tfx;
 // type-ahead window, so typing never triggers it.
 public partial class MainWindow
 {
-    private const int QuickPreviewFolderEntryCap = 500;
-    private const int QuickPreviewFolderEnumerationCap = 5000;
-
     private CancellationTokenSource? _quickPreviewCts;
 
     // Full path of the item the open panel shows; null while closed.
@@ -46,7 +43,7 @@ public partial class MainWindow
 
     private void CloseQuickPreview()
     {
-        if (!IsQuickPreviewOpen)
+        if (!IsQuickPreviewOpen || _editorSession is not null)
         {
             return;
         }
@@ -141,7 +138,7 @@ public partial class MainWindow
     /// </summary>
     private void CloseQuickPreviewIfSelectionMoved(IReadOnlyList<FileItem> selection)
     {
-        if (!IsQuickPreviewOpen)
+        if (!IsQuickPreviewOpen || _editorSession is not null)
         {
             return;
         }
@@ -185,12 +182,23 @@ public partial class MainWindow
             var path = item.FullPath;
             if (item.IsDirectory)
             {
-                var listing = await Task.Run(() => BuildFolderListing(path, token), token);
+                var listing = await Task.Run(() => FolderPreviewReader.Read(path, token), token);
                 if (!token.IsCancellationRequested)
                 {
                     QuickPreviewText.Text = listing;
                 }
                 return;
+            }
+
+            if (item.Size <= Utf8EditorDocument.MaxInputBytes && ActiveSelectedItems().Take(2).Count() == 1)
+            {
+                var editor = await Task.Run(() => EditorFileSession.TryOpen(path, token), token);
+                if (token.IsCancellationRequested) return;
+                if (editor is not null && (IsFocusInActiveListing() || IsFocusInQuickPreviewText()))
+                {
+                    OpenEditor(editor);
+                    return;
+                }
             }
 
             var security = BuildPreviewSecurityOptions();
@@ -231,44 +239,4 @@ public partial class MainWindow
         }
     }
 
-    private static string BuildFolderListing(string path, CancellationToken token)
-    {
-        // Enumerate with a hard cap and cancellation checks BEFORE sorting, so a
-        // huge folder or a slow share neither buffers everything nor keeps
-        // running after the panel is closed.
-        var collected = new List<FileSystemInfo>();
-        var enumerationCapped = false;
-        foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
-        {
-            token.ThrowIfCancellationRequested();
-            if (collected.Count >= QuickPreviewFolderEnumerationCap)
-            {
-                enumerationCapped = true;
-                break;
-            }
-            collected.Add(entry);
-        }
-
-        if (collected.Count == 0)
-        {
-            return Loc.T("(empty folder)");
-        }
-
-        var shown = collected
-            .OrderByDescending(e => e is DirectoryInfo)
-            .ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Take(QuickPreviewFolderEntryCap)
-            .ToList();
-        var builder = new StringBuilder();
-        foreach (var entry in shown)
-        {
-            builder.Append(entry is DirectoryInfo ? entry.Name + Path.DirectorySeparatorChar : entry.Name).Append('\n');
-        }
-
-        if (enumerationCapped || collected.Count > shown.Count)
-        {
-            builder.Append(Loc.F("... first {0} entries shown", shown.Count));
-        }
-        return builder.ToString().TrimEnd('\n');
-    }
 }

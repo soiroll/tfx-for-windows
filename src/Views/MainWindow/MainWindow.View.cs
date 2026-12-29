@@ -152,6 +152,14 @@ public partial class MainWindow
         _pendingFileDragItem = item;
         var selectedItems = lb.SelectedItems.OfType<FileItem>().Where(i => !i.IsParent).ToArray();
         var itemAlreadySelected = selectedItems.Contains(item);
+        if (itemAlreadySelected && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            _pendingFileDragItem = null;
+            _pendingFileDragPaths = [];
+            lb.SelectedItems.Remove(item);
+            e.Handled = true;
+            return;
+        }
         _pendingFileDragPaths = itemAlreadySelected
             ? selectedItems.Select(i => i.FullPath).ToArray()
             : [item.FullPath];

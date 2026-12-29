@@ -79,7 +79,7 @@ public partial class MainWindow
     }
 
     private DirectoryLoadOptions ListingOptions() => new(ShowHidden,
-        LoadSmallIcons: false, LoadLargeIcons: false, IsFileColumnVisible("Owner"));
+        LoadSmallIcons: false, LoadLargeIcons: false, IsFileColumnVisible("Owner"), IsFileColumnVisible("Permission"));
 
     // Hold the permit until synchronous I/O really exits. Cancellation can
     // remove queued work but cannot interrupt every filesystem operation.
@@ -189,6 +189,15 @@ public partial class MainWindow
         if (!reloadSamePath && string.Equals(current, path, StringComparison.OrdinalIgnoreCase))
         {
             return true;
+        }
+
+        // A terminal instance request or an already pending navigation can
+        // finish after the editor has opened. Keep the edit pinned until the
+        // user has decided how to close it, before changing navigation history.
+        if (pane == ActivePane && _editorSession is not null &&
+            (!TryCloseEditor() || !IsCurrent() || !IsCurrentListing(staged)))
+        {
+            return false;
         }
 
         // The old path was committed earlier. Revalidating it could stall a
@@ -326,11 +335,7 @@ public partial class MainWindow
         var tab = ActiveTab(pane);
         // Association icons are requested asynchronously by realized views,
         // so skip synchronous icon loading during enumeration.
-        var options = new DirectoryLoadOptions(
-            ShowHidden,
-            LoadSmallIcons: false,
-            LoadLargeIcons: false,
-            IsFileColumnVisible("Owner"));
+        var options = ListingOptions();
         SetPendingSelectionName(pane, selectName);
         // Capture the token here: the lambda below reads it on the thread pool,
         // by which time a rapid re-navigation may have disposed the source

@@ -48,6 +48,8 @@ public partial class MainWindow
         ["editConfig"] = "ctrl+,",
         ["showProperties"] = "alt+enter",
         ["quickPreview"] = "space",
+        ["undoFileOperation"] = "ctrl+z",
+        ["redoFileOperation"] = "ctrl+y",
     };
 
     private bool InArchiveContext => ArchivePath.Contains(GetCurrentPath(_activeGrid));
@@ -105,6 +107,9 @@ public partial class MainWindow
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
+        // The inline editor owns text input and navigation until it closes.
+        if (_editorSession is not null) return;
+
         if (IsTerminalKeyEvent(e))
         {
             if (IsShortcut("toggleTerminal", e))
@@ -123,7 +128,7 @@ public partial class MainWindow
             return;
         }
 
-        if (IsPreviewBoundaryKey(e) && IsFocusInNativePreview())
+        if (NativePreviewOwnsKey(e))
         {
             return;
         }
@@ -389,6 +394,13 @@ public partial class MainWindow
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        ResetListingVimPrefixIfInterrupted(e);
+        if (_editorSession is not null)
+        {
+            HandleEditorKey(e);
+            return;
+        }
+
         // When the terminal has focus it consumes every key itself (forwarded
         // to the shell). Don't let the window-level navigation / selection
         // shortcuts steal Enter, arrows, Tab, etc.
@@ -397,21 +409,21 @@ public partial class MainWindow
             return;
         }
 
+        if (HandlePreviewBoundaryKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
+
         // WebView2 and the CSV grid have their own document navigation. In
         // particular, native WebView2 focus can outlive WPF's listing focus.
-        if (IsPreviewBoundaryKey(e) && IsFocusInNativePreview())
+        if (NativePreviewOwnsKey(e))
         {
             return;
         }
 
         var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var inTextBox = Keyboard.FocusedElement is TextBox;
-
-        if (HandlePreviewBoundaryKey(e))
-        {
-            e.Handled = true;
-            return;
-        }
 
         if (HandleQuickPreviewKey(e, inTextBox))
         {
@@ -424,6 +436,18 @@ public partial class MainWindow
         // can't intercept them before the bubbling Window_KeyDown runs.
         if (!inTextBox && IsFocusInActiveListing())
         {
+            if (IsShortcut("undoFileOperation", e))
+            {
+                if (!e.IsRepeat) UndoFileOperation();
+                e.Handled = true;
+                return;
+            }
+            if (IsShortcut("redoFileOperation", e))
+            {
+                if (!e.IsRepeat) RedoFileOperation();
+                e.Handled = true;
+                return;
+            }
             if (IsShortcut("copyItems", e))
             {
                 CopySelection(false);
@@ -530,11 +554,24 @@ public partial class MainWindow
             return;
         }
 
-        if (e.Key == Key.Enter && !inTextBox && _activeGrid.SelectedItem is FileItem item)
+        if ((e.Key == Key.Enter || IsShortcut("openItem", e)) && !inTextBox && _activeGrid.SelectedItem is FileItem item)
         {
             OpenItem(_activeGrid, item);
             e.Handled = true;
+            return;
         }
+
+        if (HandleListingVimKey(e, inTextBox)) e.Handled = true;
+    }
+
+    private bool NativePreviewOwnsKey(KeyEventArgs e)
+    {
+        if (!IsFocusInNativePreview()) return false;
+        var modifiers = Keyboard.Modifiers;
+        return IsPreviewBoundaryKey(e)
+            || (modifiers == ModifierKeys.Control && e.Key is Key.A or Key.C or Key.X or Key.V or Key.Z or Key.Y)
+            || ((modifiers is ModifierKeys.None or ModifierKeys.Shift) &&
+                e.Key is Key.Enter or Key.Delete or Key.Back or Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown or Key.Space);
     }
 
     private bool IsFocusInActiveListing()

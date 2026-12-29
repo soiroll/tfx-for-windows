@@ -352,11 +352,7 @@ public partial class MainWindow
         var target = ItemsOf(pane);
         // Association icons are requested asynchronously by realized views,
         // so skip synchronous icon loading during enumeration.
-        var options = new DirectoryLoadOptions(
-            ShowHidden,
-            LoadSmallIcons: false,
-            LoadLargeIcons: false,
-            IncludeOwner: IsFileColumnVisible("Owner"));
+        var options = ListingOptions();
 
         (List<FileItem> Items, int HiddenCount)? result;
         try
@@ -398,7 +394,7 @@ public partial class MainWindow
         }
 
         var (newItems, hiddenCount) = result.Value;
-        if (options.ShowHidden != ShowHidden || options.IncludeOwner != IsFileColumnVisible("Owner"))
+        if (options != ListingOptions())
         {
             return;
         }

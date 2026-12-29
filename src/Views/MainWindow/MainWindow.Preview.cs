@@ -20,7 +20,9 @@ public partial class MainWindow
 
     private bool IsFocusInNativePreview() =>
         (HtmlPreview.IsVisible && (((IKeyboardInputSink)HtmlPreview).HasFocusWithin() || HtmlPreview.IsKeyboardFocusWithin))
-        || (CsvPreview.IsVisible && CsvPreview.IsKeyboardFocusWithin);
+        || (CsvPreview.IsVisible && CsvPreview.IsKeyboardFocusWithin)
+        || (PreviewScroll.IsVisible && PreviewScroll.IsKeyboardFocusWithin)
+        || (PreviewInfoScroll.IsVisible && PreviewInfoScroll.IsKeyboardFocusWithin);
 
     private bool HandlePreviewBoundaryKey(KeyEventArgs e)
     {
@@ -28,6 +30,12 @@ public partial class MainWindow
             return false;
 
         var toEnd = e.Key == Key.End;
+        if (PreviewInfoScroll.IsVisible && PreviewInfoScroll.IsKeyboardFocusWithin)
+        {
+            if (toEnd) PreviewInfoScroll.ScrollToBottom();
+            else PreviewInfoScroll.ScrollToTop();
+            return true;
+        }
         if (PreviewScroll.IsVisible && PreviewScroll.IsKeyboardFocusWithin)
         {
             ScrollPreviewBoundary(PreviewScroll, TextPreview, toEnd);
@@ -62,8 +70,8 @@ public partial class MainWindow
     {
         // Clicking metadata, an image, or empty space must also establish
         // preview focus. A TextBox still handles its own click and selection.
-        if (!PreviewScroll.IsKeyboardFocusWithin)
-            PreviewScroll.Focus();
+        if (sender is ScrollViewer viewer && !viewer.IsKeyboardFocusWithin)
+            viewer.Focus();
     }
 
     // DisableHtml(): strip raw HTML / inline scripts / event-handler attributes from
@@ -89,6 +97,15 @@ public partial class MainWindow
     private DispatcherTimer? _previewDebounceTimer;
     private IReadOnlyList<FileItem> _pendingPreviewSelection = Array.Empty<FileItem>();
     private string? _treePreviewPath;
+
+    private sealed class PreviewMetadataState(FileItem item)
+    {
+        public FileItem Item { get; } = item;
+        public string AccessText { get; set; } = item.AccessText;
+        public string OwnerText { get; set; } = item.OwnerText;
+        public string? EncodingName { get; set; }
+        public string? NewlineName { get; set; }
+    }
 
     private void SchedulePreviewUpdate(FileItem? item) =>
         SchedulePreviewUpdate(item is null ? Array.Empty<FileItem>() : new[] { item });
@@ -172,12 +189,16 @@ public partial class MainWindow
         ImagePreview.Source = null;
         HideHtmlPreview();
         HideCsvPreview();
+        ClearPreviewMetadata();
+        PreviewScroll.ScrollToTop();
+        PreviewScroll.ScrollToLeftEnd();
+        PreviewInfoScroll.ScrollToTop();
 
         if (treeFolderPath is not null)
         {
             _previewItem = null;
             UpdateRenderedToggleVisibility(null);
-            InfoPreview.Text = treeFolderPath;
+            SetPreviewStatus(treeFolderPath);
             try
             {
                 // Tree nodes carry only paths. Read the same folder metadata as
@@ -207,7 +228,7 @@ public partial class MainWindow
             {
                 if (!token.IsCancellationRequested)
                 {
-                    InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+                    AppendPreviewStatus(Loc.F("Preview error: {0}", ex.Message));
                 }
                 return;
             }
@@ -216,7 +237,7 @@ public partial class MainWindow
         if (selection.Count == 0)
         {
             _previewItem = null;
-            InfoPreview.Text = "";
+            ClearPreviewMetadata();
             UpdateRenderedToggleVisibility(null);
             return;
         }
@@ -225,19 +246,33 @@ public partial class MainWindow
         {
             _previewItem = null;
             UpdateRenderedToggleVisibility(null);
-            InfoPreview.Text = BuildMultiSelectionSummary(selection);
+            SetPreviewStatus(BuildMultiSelectionSummary(selection));
             return;
         }
 
         var item = selection[0];
         _previewItem = item;
         UpdateRenderedToggleVisibility(item);
+        var metadata = new PreviewMetadataState(item);
+        SetPreviewStatus("");
+        RenderPreviewMetadata(metadata);
 
-        InfoPreview.Text = $"{item.Name}\n{item.FullPath}\n{item.Kind}\n{item.SizeText}\n{Loc.F("Modified: {0}", item.ModifiedText)}\n{Loc.F("Created: {0}", item.CreatedText)}\n{Loc.F("Owner: {0}", item.OwnerText)}\n{Loc.F("Attributes: {0}", item.AttributeText)}";
-
-        if (item.IsDirectory || item.IsParent)
+        if (ArchivePath.Contains(item.FullPath))
         {
+            SetPreviewStatus(Loc.T("No preview inside archives."));
             return;
+        }
+        if (item.IsParent) return;
+
+        var loadAccess = _config.PreviewFields.Contains("access", StringComparer.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(metadata.AccessText) || metadata.AccessText == "—");
+        var loadOwner = _config.PreviewFields.Contains("owner", StringComparer.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(metadata.OwnerText);
+        if (loadAccess || loadOwner)
+        {
+            // Directory rows may omit ACL metadata queries when the columns
+            // are hidden. Read just the selected item, independently of content.
+            _ = LoadPreviewAccessAsync(metadata, loadAccess, loadOwner, token);
         }
 
         // Skip the File.Exists check on the UI thread: it can stall on slow
@@ -247,6 +282,17 @@ public partial class MainWindow
         try
         {
             var path = item.FullPath;
+            if (item.IsDirectory)
+            {
+                var folderText = await Task.Run(() => FolderPreviewReader.Read(path, token), token);
+                if (!token.IsCancellationRequested)
+                {
+                    TextPreview.Text = folderText;
+                    TextPreview.Visibility = Visibility.Visible;
+                }
+                return;
+            }
+
             var security = BuildPreviewSecurityOptions();
             var preview = await Task.Run(() => PreviewLoader.Load(path, security, token), token);
             if (token.IsCancellationRequested)
@@ -254,9 +300,12 @@ public partial class MainWindow
                 return;
             }
 
-            if (!string.IsNullOrEmpty(preview.ExtraInfo))
+            metadata.EncodingName = preview.EncodingName;
+            metadata.NewlineName = preview.NewlineName;
+            RenderPreviewMetadata(metadata);
+            if (preview.Kind != PreviewKind.Text && !string.IsNullOrEmpty(preview.ExtraInfo))
             {
-                InfoPreview.Text += $"\n{preview.ExtraInfo}";
+                AppendPreviewStatus(preview.ExtraInfo);
             }
 
             if (preview.Kind == PreviewKind.Image && preview.Image is not null)
@@ -273,8 +322,7 @@ public partial class MainWindow
                 }
                 else
                 {
-                    TextPreview.Text = preview.Text ?? "";
-                    TextPreview.Visibility = Visibility.Visible;
+                    await ShowSourceAsync(path, extension, preview.Text ?? "", token);
                 }
             }
         }
@@ -285,16 +333,134 @@ public partial class MainWindow
         {
             if (!token.IsCancellationRequested)
             {
-                InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+                AppendPreviewStatus(Loc.F("Preview error: {0}", ex.Message));
             }
         }
     }
 
-    private static bool IsRenderable(string extension) =>
-        extension is ".md" or ".html" or ".htm" or ".csv" or ".tsv" or ".json";
+    private async Task LoadPreviewAccessAsync(PreviewMetadataState metadata, bool loadAccess, bool loadOwner,
+        CancellationToken token)
+    {
+        try
+        {
+            var item = metadata.Item;
+            var (access, owner) = await Task.Run(() =>
+            {
+                var accessText = loadAccess
+                    ? FilePermissionReader.Read(item.FullPath, item.IsDirectory, token).AccessText
+                    : metadata.AccessText;
+                token.ThrowIfCancellationRequested();
+                var ownerText = loadOwner
+                    ? FileItem.SafeOwner(item.IsDirectory ? new DirectoryInfo(item.FullPath) : new FileInfo(item.FullPath))
+                    : metadata.OwnerText;
+                return (accessText, ownerText);
+            }, token);
+            if (token.IsCancellationRequested) return;
+            metadata.AccessText = access;
+            metadata.OwnerText = owner;
+            RenderPreviewMetadata(metadata);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            // The footer already has the unavailable value. Permission
+            // metadata failure must not prevent displaying the file itself.
+        }
+    }
 
-    private static bool IsHtmlLike(string extension) =>
-        extension is ".md" or ".html" or ".htm";
+    private void RenderPreviewMetadata(PreviewMetadataState metadata)
+    {
+        var item = metadata.Item;
+        PreviewMetadata.Children.Clear();
+        PreviewMetadata.RowDefinitions.Clear();
+        PreviewMetadata.ColumnDefinitions.Clear();
+        PreviewMetadata.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        PreviewMetadata.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var location = ArchivePath.Contains(item.FullPath) ? ArchivePath.GetParent(item.FullPath) : Path.GetDirectoryName(item.FullPath);
+        var name = item.IsSearchResult ? Path.GetFileName(item.Name) : item.Name;
+        foreach (var field in _config.PreviewFields)
+        {
+            var key = field.ToLowerInvariant();
+            var (label, value) = key switch
+            {
+                "name" => ("", name),
+                "kind" => (Loc.T("Type"), item.Kind),
+                "size" => (Loc.T("Size"), item.SizeText),
+                "location" => (Loc.T("Location"), location ?? item.FullPath),
+                "created" => (Loc.T("Date created"), item.CreatedText),
+                "modified" => (Loc.T("Date modified"), item.ModifiedText),
+                "access" => (Loc.T("Access"), metadata.AccessText),
+                "owner" => (Loc.T("Owner"), metadata.OwnerText),
+                "attributes" => (Loc.T("Attribute"), item.AttributeText),
+                "encoding" => (Loc.T("Encoding"), metadata.EncodingName),
+                "newline" => (Loc.T("Newline"), metadata.NewlineName),
+                _ => (null, null),
+            };
+            if (label is null || (value is null && key is "encoding" or "newline"))
+            {
+                continue;
+            }
+
+            var row = PreviewMetadata.RowDefinitions.Count;
+            PreviewMetadata.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var valueBlock = new TextBlock
+            {
+                Text = string.IsNullOrEmpty(value) ? "—" : value,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 1, 0, 1),
+            };
+            valueBlock.SetResourceReference(TextBlock.ForegroundProperty, "TfxForeground");
+            Grid.SetRow(valueBlock, row);
+            if (label.Length == 0)
+            {
+                valueBlock.FontWeight = FontWeights.SemiBold;
+                Grid.SetColumnSpan(valueBlock, 2);
+            }
+            else
+            {
+                var labelBlock = new TextBlock { Text = label, Margin = new Thickness(0, 1, 10, 1) };
+                labelBlock.SetResourceReference(TextBlock.ForegroundProperty, "TfxMuted");
+                Grid.SetRow(labelBlock, row);
+                PreviewMetadata.Children.Add(labelBlock);
+                Grid.SetColumn(valueBlock, 1);
+            }
+            PreviewMetadata.Children.Add(valueBlock);
+        }
+        UpdatePreviewFooterVisibility();
+    }
+
+    private void ClearPreviewMetadata()
+    {
+        PreviewMetadata.Children.Clear();
+        PreviewMetadata.RowDefinitions.Clear();
+        SetPreviewStatus("");
+    }
+
+    private void SetPreviewStatus(string text)
+    {
+        InfoPreview.Text = text;
+        InfoPreview.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        UpdatePreviewFooterVisibility();
+    }
+
+    private void AppendPreviewStatus(string text) =>
+        SetPreviewStatus(string.IsNullOrEmpty(InfoPreview.Text) ? text : $"{InfoPreview.Text}\n{text}");
+
+    private void UpdatePreviewFooterVisibility() =>
+        PreviewInfoHost.Visibility = PreviewMetadata.Children.Count > 0 || InfoPreview.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
+
+    private void PreviewHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (PreviewInfoScroll is not null)
+        {
+            PreviewInfoScroll.MaxHeight = Math.Min(260, e.NewSize.Height * .45);
+        }
+    }
+
+    private static bool IsRenderable(string extension) =>
+        extension is ".md" or ".markdown" or ".html" or ".htm" or ".csv" or ".tsv" or ".json";
 
     private static bool IsCsvLike(string extension) =>
         extension is ".csv" or ".tsv";
@@ -350,6 +516,39 @@ public partial class MainWindow
         RenderedToggle.IsChecked = _settings.RenderMarkdownHtml;
     }
 
+    private async Task ShowSourceAsync(string path, string extension, string text, CancellationToken token)
+    {
+        // Keep the ordinary TextBox as the fallback for unsupported formats,
+        // unavailable WebView2, or an unusually large highlighted document.
+        var language = string.IsNullOrEmpty(extension) ? Path.GetFileName(path) : extension;
+        try
+        {
+            if (SourcePreviewHighlighter.Supports(language) && await EnsureWebViewAsync())
+            {
+                if (token.IsCancellationRequested) return;
+                var highlighted = await Task.Run(() => SourcePreviewHighlighter.Highlight(text, language, token), token);
+                if (token.IsCancellationRequested) return;
+                if (highlighted is not null)
+                {
+                    var css = BuildSourceCss();
+                    var html = BuildMarkdownDocument($"<pre><code>{highlighted}</code></pre>", css, false);
+                    await ShowHtmlDocumentAsync(html, text, allowExternalImages: false, offerImages: false, token);
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested) HideHtmlPreview();
+        }
+        if (!token.IsCancellationRequested)
+        {
+            TextPreview.Text = text;
+            TextPreview.Visibility = Visibility.Visible;
+        }
+    }
+
     private async Task ShowRenderedAsync(string path, string extension, string text, bool allowExternalImages, CancellationToken token)
     {
         if (IsCsvLike(extension))
@@ -373,8 +572,7 @@ public partial class MainWindow
             {
                 return;
             }
-            TextPreview.Text = pretty ?? text;
-            TextPreview.Visibility = Visibility.Visible;
+            await ShowSourceAsync(path, extension, pretty ?? text, token);
             return;
         }
 
@@ -386,7 +584,7 @@ public partial class MainWindow
             }
             TextPreview.Text = text;
             TextPreview.Visibility = Visibility.Visible;
-            InfoPreview.Text += $"\n{Loc.F("WebView2 runtime is unavailable: {0}", "Microsoft Edge WebView2 Runtime")}";
+            AppendPreviewStatus(Loc.F("WebView2 runtime is unavailable: {0}", "Microsoft Edge WebView2 Runtime"));
             return;
         }
 
@@ -399,14 +597,14 @@ public partial class MainWindow
         {
             var baseDir = Path.GetDirectoryName(path) ?? "";
             string fullHtml;
-            if (extension == ".md")
+            if (extension is ".md" or ".markdown")
             {
                 var css = BuildMarkdownCss();
                 try
                 {
                     fullHtml = await Task.Run(() =>
                     {
-                        var bodyHtml = Markdown.ToHtml(text, MarkdownPipeline);
+                        var bodyHtml = MarkdownPreviewDecoration.Decorate(Markdown.ToHtml(text, MarkdownPipeline), token);
                         if (allowExternalImages)
                         {
                             bodyHtml = EmbedLocalImages(bodyHtml, baseDir);
@@ -451,23 +649,7 @@ public partial class MainWindow
                 }
                 fullHtml = BuildHtmlPreviewDocument(htmlSource, allowExternalImages);
             }
-            PreviewScroll.Visibility = Visibility.Collapsed;
-            HtmlPreview.Visibility = Visibility.Visible;
-            NavigatePreview(fullHtml, text, allowExternalImages);
-            // Offer the one-shot "load external images" button. When the images
-            // are already loaded (button pressed) keep it hidden.
-            LoadImagesButton.Visibility = allowExternalImages
-                ? Visibility.Collapsed
-                : Visibility.Visible;
-
-            // If the runtime never starts the exact authorized navigation,
-            // avoid leaving an empty preview visible indefinitely.
-            await Task.Delay(TimeSpan.FromSeconds(5), token);
-            if (!token.IsCancellationRequested && _renderedPreviewSource is not null
-                && _previewNavigation.IsWaitingForStart)
-            {
-                ShowRenderedNavigationError(text);
-            }
+            await ShowHtmlDocumentAsync(fullHtml, text, allowExternalImages, offerImages: true, token);
         }
         catch (Exception)
         {
@@ -475,6 +657,23 @@ public partial class MainWindow
             {
                 ShowRenderedNavigationError(text);
             }
+        }
+    }
+
+    private async Task ShowHtmlDocumentAsync(string fullHtml, string source, bool allowExternalImages,
+        bool offerImages, CancellationToken token)
+    {
+        PreviewScroll.Visibility = Visibility.Collapsed;
+        HtmlPreview.Visibility = Visibility.Visible;
+        NavigatePreview(fullHtml, source, allowExternalImages);
+        LoadImagesButton.Visibility = offerImages && !allowExternalImages ? Visibility.Visible : Visibility.Collapsed;
+
+        // If the runtime never starts the exact authorized navigation,
+        // avoid leaving an empty preview visible indefinitely.
+        await Task.Delay(TimeSpan.FromSeconds(5), token);
+        if (!token.IsCancellationRequested && _renderedPreviewSource is not null && _previewNavigation.IsWaitingForStart)
+        {
+            ShowRenderedNavigationError(source);
         }
     }
 
@@ -528,7 +727,7 @@ public partial class MainWindow
                         ? Loc.F("Showing {0} of {1} columns", columnCount, totalColumns)
                         : msg + " / " + Loc.F("Showing {0} of {1} columns", columnCount, totalColumns);
                 }
-                InfoPreview.Text += $"\n{msg}";
+                AppendPreviewStatus(msg);
             }
         }
         catch (OperationCanceledException)
@@ -540,7 +739,7 @@ public partial class MainWindow
             {
                 TextPreview.Text = text;
                 TextPreview.Visibility = Visibility.Visible;
-                InfoPreview.Text += $"\n{Loc.F("Preview error: {0}", ex.Message)}";
+                AppendPreviewStatus(Loc.F("Preview error: {0}", ex.Message));
             }
         }
     }
@@ -692,17 +891,33 @@ public partial class MainWindow
         LoadImagesButton.Visibility = Visibility.Collapsed;
         TextPreview.Text = source;
         TextPreview.Visibility = Visibility.Visible;
-        InfoPreview.Text += $"\n{Loc.T("Rendered preview unavailable. Showing source instead.")}";
-        if (status is not null)
-        {
-            InfoPreview.Text += $" ({status})";
-        }
+        var message = Loc.T("Rendered preview unavailable. Showing source instead.");
+        AppendPreviewStatus(status is null ? message : $"{message} ({status})");
+    }
+
+    private string BuildSourceCss()
+    {
+        var scheme = ColorSchemeForCss();
+        // Escape every character of configured family names before using them
+        // inside CSS strings; a family can never terminate the style element.
+        var families = TextPreview.FontFamily.Source.Split(',').Select(family =>
+            "'" + string.Concat(family.Trim().Select(character => $"\\{(int)character:X} ")) + "'");
+        var font = string.Join(",", families) + ", monospace";
+        var size = TextPreview.FontSize.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return $$"""
+            :root { color-scheme: {{scheme}}; }
+            body { margin:10px; background:{{CssColor("TfxInput")}}; color:{{CssColor("TfxForeground")}}; }
+            pre, code { font-family: {{font}}; font-size:{{size}}px; margin:0; }
+            pre { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.45; tab-size:4; }
+            {{SourcePreviewHighlighter.Css(scheme == "light")}}
+            """;
     }
 
     private string BuildMarkdownCss()
     {
+        var scheme = ColorSchemeForCss();
         return $$"""
-:root { color-scheme: {{ColorSchemeForCss()}}; }
+:root { color-scheme: {{scheme}}; }
 body { background:{{CssColor("TfxInput")}}; color:{{CssColor("TfxForeground")}}; font-family:'Yu Gothic UI', Consolas, sans-serif; padding:16px; line-height:1.55; word-break:break-word; }
 h1,h2,h3,h4,h5,h6 { color:{{CssColor("TfxForeground")}}; border-bottom:1px solid {{CssColor("TfxBorder")}}; padding-bottom:.2em; margin-top:1.2em; }
 code { background:{{CssColor("TfxPanel")}}; padding:1px 4px; border-radius:3px; font-family:Consolas, monospace; }
@@ -714,6 +929,8 @@ th, td { border:1px solid {{CssColor("TfxBorder")}}; padding:4px 8px; }
 blockquote { color:{{CssColor("TfxMuted")}}; border-left:3px solid {{CssColor("TfxBorder")}}; padding-left:10px; margin-left:0; }
 hr { border:0; border-top:1px solid {{CssColor("TfxBorder")}}; }
 img { max-width:100%; }
+{{SourcePreviewHighlighter.Css(scheme == "light")}}
+{{MarkdownPreviewDecoration.Css(scheme == "light")}}
 """;
     }
 
@@ -922,6 +1139,7 @@ img { max-width:100%; }
         _previewCts?.Dispose();
         _previewCts = null;
         _previewItem = null;
+        ClearPreviewMetadata();
         LoadImagesButton.Visibility = Visibility.Collapsed;
         RenderedToggle.Visibility = Visibility.Collapsed;
         HideHtmlPreview(clearBrowser);
@@ -953,7 +1171,6 @@ img { max-width:100%; }
             CancelPersistentPreview();
             ImagePreview.Source = null;
             TextPreview.Text = "";
-            InfoPreview.Text = "";
             HideCsvPreview();
         }
     }

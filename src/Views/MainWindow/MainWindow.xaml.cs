@@ -1218,6 +1218,11 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (!TryCloseEditor())
+        {
+            e.Cancel = true;
+            return;
+        }
         if (HasActiveFileJobs)
         {
             e.Cancel = true;

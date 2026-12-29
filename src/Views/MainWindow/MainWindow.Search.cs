@@ -30,7 +30,7 @@ public partial class MainWindow
 
     // Dispatcher-owned state. Only a matching revision may publish a worker's
     // output; file operations, new headers and navigation invalidate snapshots.
-    private sealed class SearchOrderSession(Pane pane, FileItemComparer? comparer)
+    private sealed class SearchOrderSession(Pane pane, FileItemComparer? comparer, bool includePermission)
     {
         public Pane Pane { get; } = pane;
         public FileItemComparer? RequestedSort = comparer;
@@ -45,6 +45,12 @@ public partial class MainWindow
         public HashSet<string> CaseOnlyRenamedPaths { get; } = new(StringComparer.Ordinal);
         public CancellationTokenSource? PruneRead;
         public bool PrunePending;
+        public bool IncludePermission = includePermission;
+        public bool PermissionRefreshPending;
+        public CancellationTokenSource? PermissionRead;
+        // Permission reads are serialized by PublishGate. Remember a failed
+        // WSL distribution across batches of the same recursive search.
+        public HashSet<string> UnavailablePermissionDistributions { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -188,7 +194,7 @@ public partial class MainWindow
         _subfolderSearchMatches = 0;
         _subfolderSearchProgress = progress;
         _subfolderSearchStopwatch.Restart();
-        var session = new SearchOrderSession(pane, _paneSorts.GetValueOrDefault(pane));
+        var session = new SearchOrderSession(pane, _paneSorts.GetValueOrDefault(pane), IsFileColumnVisible("Permission"));
         _searchOrderSession = session;
         var target = ItemsOf(pane);
         _syncingSelection = true;
@@ -325,6 +331,53 @@ public partial class MainWindow
         }
     }
 
+    private async void UpdateSearchPermissionVisibility(bool visible)
+    {
+        if (_searchOrderSession is not { } session || session.IncludePermission == visible) return;
+        session.IncludePermission = visible;
+        session.PermissionRefreshPending = visible;
+        session.Revision++;
+        if (!visible)
+        {
+            session.PermissionRead?.Cancel();
+            return;
+        }
+
+        try
+        {
+            await PublishSearchRowsAsync(session, []);
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(_searchOrderSession, session)) SetStatus(ex.Message);
+        }
+    }
+
+    private async Task<bool> ReadSearchPermissionsAsync(SearchOrderSession session, FileItem[] candidates, bool refresh)
+    {
+        using var read = new CancellationTokenSource();
+        session.PermissionRead = read;
+        try
+        {
+            var permissions = await RunListingReadAsync(session.Pane, () =>
+                FilePermissionReader.ReadAll(candidates, read.Token, session.UnavailablePermissionDistributions), read.Token);
+            if (read.IsCancellationRequested || !ReferenceEquals(_searchOrderSession, session) || !session.IncludePermission)
+                return false;
+
+            foreach (var (item, permission) in permissions) item.SetPermission(permission);
+            if (refresh && session.RequestedSort?.SortsByPermission == true) session.OrderDirty = true;
+            return true;
+        }
+        catch (OperationCanceledException) when (read.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            session.PermissionRead = null;
+        }
+    }
+
     private bool IsBusyForSearchPublication(Pane pane)
     {
         var grid = GridOf(pane);
@@ -342,8 +395,22 @@ public partial class MainWindow
         await session.PublishGate.WaitAsync();
         try
         {
+            var incomingPermissionsRead = false;
             while (ReferenceEquals(_searchOrderSession, session))
             {
+                if (session.IncludePermission && (session.PermissionRefreshPending || !incomingPermissionsRead && incoming.Length > 0))
+                {
+                    var refresh = session.PermissionRefreshPending;
+                    session.PermissionRefreshPending = false;
+                    var mutationRevision = _fileMutationRevision;
+                    var candidates = refresh ? ItemsOf(session.Pane).Concat(incoming).ToArray() : incoming;
+                    incomingPermissionsRead = await ReadSearchPermissionsAsync(session, candidates, refresh);
+                    if (!ReferenceEquals(_searchOrderSession, session)) return;
+                    if (refresh && session.IncludePermission && mutationRevision != _fileMutationRevision)
+                        session.PermissionRefreshPending = true;
+                    if (session.PermissionRefreshPending) continue;
+                }
+
                 if (incoming.Length == 0 && !session.OrderDirty
                     && ReferenceEquals(session.RequestedSort, session.AppliedSort)) return;
 
@@ -872,6 +939,7 @@ public partial class MainWindow
             {
                 FileSystemInfo info = item.IsDirectory ? new DirectoryInfo(movedTo) : new FileInfo(movedTo);
                 var rebuilt = BuildSearchResult(info, root);
+                rebuilt.CopyPermissionFrom(item);
                 items[i] = rebuilt;
                 if (ReferenceEquals(item, renamed))
                 {
@@ -929,6 +997,7 @@ public partial class MainWindow
     {
         _subfolderSearchCts?.Cancel();
         _searchOrderSession?.PruneRead?.Cancel();
+        _searchOrderSession?.PermissionRead?.Cancel();
         _subfolderSearchCts = null;
         _subfolderSearchActive = false;
         _subfolderSearchShown = false;

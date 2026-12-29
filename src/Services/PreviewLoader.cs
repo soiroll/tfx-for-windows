@@ -15,7 +15,9 @@ internal sealed record PreviewContent(
     PreviewKind Kind,
     BitmapSource? Image,
     string? Text,
-    string? ExtraInfo);
+    string? ExtraInfo,
+    string? EncodingName = null,
+    string? NewlineName = null);
 
 /// <summary>
 /// Preview-time security knobs for the various format-specific renderers.
@@ -79,7 +81,7 @@ internal static class PreviewLoader
         {
             var preview = TextPreviewReader.Read(path, cancellationToken);
             var info = $"{Loc.F("Encoding: {0}", preview.EncodingName)}\n{Loc.F("Newline: {0}", preview.NewlineName)}";
-            return new PreviewContent(PreviewKind.Text, null, preview.Text, info);
+            return new PreviewContent(PreviewKind.Text, null, preview.Text, info, preview.EncodingName, preview.NewlineName);
         }
 
         return new PreviewContent(PreviewKind.None, null, null, null);

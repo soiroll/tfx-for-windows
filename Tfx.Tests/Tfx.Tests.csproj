@@ -17,6 +17,9 @@
   <ItemGroup>
     <ProjectReference Include="..\Tfx.Core\Tfx.Core.csproj" />
     <Compile Include="..\src\Services\PortableDataPaths.cs" Link="PortableDataPaths.cs" />
+    <Compile Include="..\src\Services\WindowsFileIdentity.cs" Link="WindowsFileIdentity.cs" />
+    <Compile Include="..\src\Services\ReversibleFileMove.cs" Link="ReversibleFileMove.cs" />
+    <Compile Include="..\src\Services\EditorFileSession.cs" Link="EditorFileSession.cs" />
     <Compile Include="..\src\Services\TerminalLauncher.cs" Link="TerminalLauncher.cs" />
     <Compile Include="..\src\Services\FileTransferSelection.cs" Link="FileTransferSelection.cs" />
     <Compile Include="..\src\Services\GitStatusReader.cs" Link="GitStatusReader.cs" />

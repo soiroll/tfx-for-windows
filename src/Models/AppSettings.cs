@@ -76,7 +76,8 @@ public sealed class AppSettings
         "Size",
         "DateCreated",
         "Owner",
-        "Attribute"
+        "Attribute",
+        "Permission"
     ];
     public List<string> FileColumnOrder { get; set; } = [];
 }

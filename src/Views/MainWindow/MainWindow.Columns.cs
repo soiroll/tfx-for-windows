@@ -29,7 +29,8 @@ public partial class MainWindow
             new("Size", Loc.T("Size"), LeftSizeColumn, RightSizeColumn, BottomLeftSizeColumn, BottomRightSizeColumn),
             new("DateCreated", Loc.T("Date created"), LeftDateCreatedColumn, RightDateCreatedColumn, BottomLeftDateCreatedColumn, BottomRightDateCreatedColumn),
             new("Owner", Loc.T("Owner"), LeftOwnerColumn, RightOwnerColumn, BottomLeftOwnerColumn, BottomRightOwnerColumn),
-            new("Attribute", Loc.T("Attribute"), LeftAttributeColumn, RightAttributeColumn, BottomLeftAttributeColumn, BottomRightAttributeColumn)
+            new("Attribute", Loc.T("Attribute"), LeftAttributeColumn, RightAttributeColumn, BottomLeftAttributeColumn, BottomRightAttributeColumn),
+            new("Permission", Loc.T("Permission"), LeftPermissionColumn, RightPermissionColumn, BottomLeftPermissionColumn, BottomRightPermissionColumn)
         };
         foreach (var def in defs)
         {
@@ -67,6 +68,11 @@ public partial class MainWindow
         if (_settings.VisibleFileColumns.Count == 0)
         {
             _settings.VisibleFileColumns = _fileColumns.Select(c => c.Id).ToList();
+        }
+        else if (!savedOrder.Contains("Permission", StringComparer.OrdinalIgnoreCase)
+                 && !_settings.VisibleFileColumns.Contains("Permission", StringComparer.OrdinalIgnoreCase))
+        {
+            _settings.VisibleFileColumns.Add("Permission");
         }
     }
 
@@ -326,6 +332,16 @@ public partial class MainWindow
     {
         foreach (var gridColumn in column.All)
             gridColumn.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        _settings.VisibleFileColumns = _fileColumns.Where(c => c.Left.Visibility == Visibility.Visible).Select(c => c.Id).ToList();
+        if (column.Id == "Permission") UpdateSearchPermissionVisibility(visible);
+        if (column.Id is "Owner" or "Permission")
+        {
+            foreach (var pane in VisiblePanes)
+            {
+                RequestDeferredRefresh(pane);
+                ResumeDeferredRefresh(pane);
+            }
+        }
         SaveSettings();
     }
 
