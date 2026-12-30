@@ -8,17 +8,11 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Tfx;
 
-internal sealed record FilePermissionInfo(string ColumnText, string AccessText)
-{
-    internal static FilePermissionInfo Unavailable { get; } = new("—", "—");
-}
-
 internal static class FilePermissionReader
 {
-    private const uint FileAllAccess = 0x001f01ff;
     private const uint MaximumAllowed = 0x02000000;
 
-    internal static FilePermissionInfo Read(string path, bool isDirectory, CancellationToken token)
+    internal static FilePermissionInfo Read(string path, bool isDirectory, bool windowsAcl, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (ArchivePath.Contains(path)) return FilePermissionInfo.Unavailable;
@@ -28,18 +22,18 @@ internal static class FilePermissionReader
             return ReadWslBatch(wsl.Distribution, [wsl.LinuxPath], token, out _)
                 .GetValueOrDefault(wsl.LinuxPath, FilePermissionInfo.Unavailable);
         }
-        return ReadWindows(path, isDirectory);
+        return windowsAcl ? ReadWindows(path, isDirectory) : FilePermissionInfo.Unavailable;
     }
 
-    internal static void Populate(IEnumerable<FileItem> items, CancellationToken token)
+    internal static void Populate(IEnumerable<FileItem> items, bool windowsAcl, CancellationToken token)
     {
-        foreach (var (item, permission) in ReadAll(items, token)) item.SetPermission(permission);
+        foreach (var (item, permission) in ReadAll(items, windowsAcl, token)) item.SetPermission(permission);
     }
 
     // Readers may run on a worker even when the input rows are already bound
     // to the dispatcher. Only the caller applies the resulting metadata.
     internal static Dictionary<FileItem, FilePermissionInfo> ReadAll(IEnumerable<FileItem> items,
-        CancellationToken token, HashSet<string>? unavailableDistributions = null)
+        bool windowsAcl, CancellationToken token, HashSet<string>? unavailableDistributions = null)
     {
         unavailableDistributions ??= new(StringComparer.OrdinalIgnoreCase);
         var permissions = new Dictionary<FileItem, FilePermissionInfo>();
@@ -55,7 +49,9 @@ internal static class FilePermissionReader
                 if (WslGitPath.Parse(item.FullPath) is { } wsl) wslItems.Add((item, wsl));
                 continue;
             }
-            permissions[item] = ReadWindows(item.FullPath, item.IsDirectory, localRoots);
+            permissions[item] = windowsAcl
+                ? ReadWindows(item.FullPath, item.IsDirectory, localRoots)
+                : FilePermissionInfo.Unavailable;
         }
 
         foreach (var distribution in wslItems.GroupBy(entry => entry.Path.Distribution))
@@ -133,20 +129,13 @@ internal static class FilePermissionReader
             if (!DuplicateToken(identity.AccessToken, 2, out var token)) return FilePermissionInfo.Unavailable;
             using (token)
             {
-                var mapping = new GenericMapping { Read = 0x120089, Write = 0x120116, Execute = 0x1200a0, All = FileAllAccess };
+                var mapping = new GenericMapping { Read = 0x120089, Write = 0x120116, Execute = 0x1200a0, All = WindowsAccessFormatter.FullAccess };
                 var privileges = new byte[1024];
                 var length = (uint)privileges.Length;
                 if (!AccessCheck(security.GetSecurityDescriptorBinaryForm(), token, MaximumAllowed,
                         ref mapping, privileges, ref length, out var granted, out var allowed))
                     return FilePermissionInfo.Unavailable;
-                if (!allowed) return new("None", "None");
-                if ((granted & FileAllAccess) == FileAllAccess)
-                    return new("Full", WindowsAccessFormatter.Format(granted, allowed, isDirectory));
-                var label = ((granted & 1) != 0 ? "R" : "")
-                    + ((granted & 2) != 0 ? "W" : "")
-                    + ((granted & 32) != 0 ? "X" : "");
-                if (label.Length == 0) label = "None";
-                return new(label, WindowsAccessFormatter.Format(granted, allowed, isDirectory));
+                return WindowsAccessFormatter.Format(granted, allowed, isDirectory);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
@@ -193,7 +182,7 @@ internal static class FilePermissionReader
             var requested = paths.ToHashSet(StringComparer.Ordinal);
             for (var i = 0; i + 1 < fields.Length; i += 2)
             {
-                if (!requested.Contains(fields[i + 1]) || !TryFormatMode(fields[i], out var mode))
+                if (!requested.Contains(fields[i + 1]) || !PosixModeFormatter.TryFormatMode(fields[i], out var mode))
                 {
                     result.Clear();
                     return result;
@@ -224,38 +213,6 @@ internal static class FilePermissionReader
             output.Append(buffer, 0, count);
         }
         return output.ToString();
-    }
-
-    internal static bool TryFormatMode(string value, out FilePermissionInfo permission)
-    {
-        permission = FilePermissionInfo.Unavailable;
-        if (!TryParseMode(value, out var number)) return false;
-        var mode = value.PadLeft(3, '0');
-        var display = new char[9];
-        for (var group = 0; group < 3; group++)
-        {
-            var bits = (number >> ((2 - group) * 3)) & 7;
-            display[group * 3] = (bits & 4) != 0 ? 'r' : '-';
-            display[group * 3 + 1] = (bits & 2) != 0 ? 'w' : '-';
-            var special = (number & (1 << (11 - group))) != 0;
-            display[group * 3 + 2] = special
-                ? (group == 2 ? ((bits & 1) != 0 ? 't' : 'T') : ((bits & 1) != 0 ? 's' : 'S'))
-                : (bits & 1) != 0 ? 'x' : '-';
-        }
-        permission = new(mode, new string(display) + " " + mode);
-        return true;
-    }
-
-    internal static bool TryParseMode(string value, out int mode)
-    {
-        mode = 0;
-        if (value.Length is < 1 or > 4) return false;
-        foreach (var digit in value)
-        {
-            if (digit is < '0' or > '7') return false;
-            mode = (mode << 3) | (digit - '0');
-        }
-        return true;
     }
 
     [StructLayout(LayoutKind.Sequential)]

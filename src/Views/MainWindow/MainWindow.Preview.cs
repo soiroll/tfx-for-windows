@@ -99,7 +99,7 @@ public partial class MainWindow
     private sealed class PreviewMetadataState(FileItem item)
     {
         public FileItem Item { get; } = item;
-        public string AccessText { get; set; } = item.AccessText;
+        public FilePermissionInfo Permission { get; set; } = item.Permission;
         public string OwnerText { get; set; } = item.OwnerText;
         public string? EncodingName { get; set; }
         public string? NewlineName { get; set; }
@@ -281,8 +281,9 @@ public partial class MainWindow
         }
         if (item.IsParent) return;
 
-        var loadAccess = _config.PreviewFields.Contains("access", StringComparer.OrdinalIgnoreCase) &&
-            (string.IsNullOrWhiteSpace(metadata.AccessText) || metadata.AccessText == "—");
+        var loadAccess = _config.PreviewFields.Contains("access", StringComparer.OrdinalIgnoreCase)
+            && (_config.WindowsAclEnabled || WslGitPath.IsWslPath(item.FullPath))
+            && metadata.Permission == FilePermissionInfo.Unavailable;
         var loadOwner = _config.PreviewFields.Contains("owner", StringComparer.OrdinalIgnoreCase) &&
             string.IsNullOrWhiteSpace(metadata.OwnerText);
         if (loadAccess || loadOwner)
@@ -362,19 +363,20 @@ public partial class MainWindow
         try
         {
             var item = metadata.Item;
+            var windowsAcl = _config.WindowsAclEnabled;
             var (access, owner) = await Task.Run(() =>
             {
-                var accessText = loadAccess
-                    ? FilePermissionReader.Read(item.FullPath, item.IsDirectory, token).AccessText
-                    : metadata.AccessText;
+                var permission = loadAccess
+                    ? FilePermissionReader.Read(item.FullPath, item.IsDirectory, windowsAcl, token)
+                    : metadata.Permission;
                 token.ThrowIfCancellationRequested();
                 var ownerText = loadOwner
                     ? FileItem.SafeOwner(item.IsDirectory ? new DirectoryInfo(item.FullPath) : new FileInfo(item.FullPath))
                     : metadata.OwnerText;
-                return (accessText, ownerText);
+                return (permission, ownerText);
             }, token);
             if (token.IsCancellationRequested) return;
-            metadata.AccessText = access;
+            metadata.Permission = access;
             metadata.OwnerText = owner;
             RenderPreviewMetadata(metadata);
         }
@@ -409,9 +411,8 @@ public partial class MainWindow
                 "location" => (Loc.T("Location"), location ?? item.FullPath),
                 "created" => (Loc.T("Date created"), item.CreatedText),
                 "modified" => (Loc.T("Date modified"), item.ModifiedText),
-                "access" => (Loc.T("Access"), WslGitPath.IsWslPath(item.FullPath) || ArchivePath.Contains(item.FullPath)
-                    ? metadata.AccessText
-                    : string.IsNullOrWhiteSpace(item.AttributeText) ? metadata.AccessText : $"{item.AttributeText} {metadata.AccessText}"),
+                "access" => (Loc.T("Access"), _config.WindowsAclEnabled || WslGitPath.IsWslPath(item.FullPath)
+                    ? metadata.Permission.FormatAccess(_config.ShowWindowsPermissionDetails) : "—"),
                 "owner" => (Loc.T("Owner"), metadata.OwnerText),
                 "encoding" => (Loc.T("Encoding"), metadata.EncodingName),
                 "newline" => (Loc.T("Newline"), metadata.NewlineName),

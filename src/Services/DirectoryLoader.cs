@@ -8,7 +8,8 @@ internal sealed record DirectoryLoadOptions(
     bool LoadSmallIcons,
     bool LoadLargeIcons,
     bool IncludeOwner,
-    bool IncludePermission = false);
+    bool IncludePermission = false,
+    bool WindowsAcl = true);
 
 internal static class DirectoryLoader
 {
@@ -82,7 +83,7 @@ internal static class DirectoryLoader
             items.Add(FileItem.FromFile(file, options.LoadSmallIcons, options.LoadLargeIcons, options.IncludeOwner, fileTypes));
         }
 
-        if (options.IncludePermission) FilePermissionReader.Populate(items, cancellationToken);
+        if (options.IncludePermission) FilePermissionReader.Populate(items, options.WindowsAcl, cancellationToken);
         return (items, hiddenCount);
     }
 }

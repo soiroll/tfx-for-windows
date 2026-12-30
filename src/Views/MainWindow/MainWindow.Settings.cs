@@ -266,6 +266,8 @@ public partial class MainWindow
 
         var approvalsValid = InvalidateChangedCommandApprovals(previousConfig);
         ApplyLoadedConfig();
+        if (previousConfig.WindowsAclEnabled != _config.WindowsAclEnabled)
+            RefreshPermissionSettings();
         if (!string.Equals(previousGitExecutable, _config.GitExecutable, StringComparison.Ordinal))
         {
             foreach (var pane in VisiblePanes) RefreshGitStatusForPane(pane);
@@ -290,6 +292,32 @@ public partial class MainWindow
         }
         if (!approvalsValid)
             SetStatus(Loc.T("Command approval storage failed. Affected commands are blocked in this tfx instance. Saved approvals may remain on disk."));
+    }
+
+    private void RefreshPermissionSettings()
+    {
+        foreach (var pane in AllPanes)
+        {
+            // Do not retain a successfully read Windows value when the user
+            // disables access checks, even while a refresh is deferred.
+            if (!_config.WindowsAclEnabled)
+            {
+                foreach (var item in ItemsOf(pane))
+                {
+                    if (item.Permission.WindowsGrantedAccess.HasValue)
+                        item.SetPermission(FilePermissionInfo.Unavailable);
+                }
+            }
+
+            if (IsPermissionColumnVisible() && !IsPaneInSearchMode(pane))
+            {
+                ReloadToken(pane)?.Cancel();
+                CancelDirectoryRefresh(pane);
+                RequestDeferredRefresh(pane);
+                ResumeDeferredRefresh(pane);
+            }
+        }
+        UpdateSearchPermissionVisibility(IsPermissionColumnVisible());
     }
 
     private const int ConfigErrorDialogMax = 10;

@@ -78,8 +78,14 @@ public partial class MainWindow
         }
     }
 
-    private DirectoryLoadOptions ListingOptions() => new(ShowHidden,
-        LoadSmallIcons: false, LoadLargeIcons: false, IsFileColumnVisible("Owner"), IsFileColumnVisible("Permission"));
+    private DirectoryLoadOptions ListingOptions()
+    {
+        var includePermission = IsPermissionColumnVisible();
+        return new(ShowHidden, LoadSmallIcons: false, LoadLargeIcons: false, IsFileColumnVisible("Owner"),
+            IncludePermission: includePermission, WindowsAcl: includePermission && _config.WindowsAclEnabled);
+    }
+
+    private bool IsPermissionColumnVisible() => IsFileColumnVisible("Attribute") || IsFileColumnVisible("Permission");
 
     // Hold the permit until synchronous I/O really exits. Cancellation can
     // remove queued work but cannot interrupt every filesystem operation.
@@ -379,6 +385,8 @@ public partial class MainWindow
 
     private void ApplyLoadedListing(DataGrid grid, Pane pane, string path, List<FileItem> items, int hiddenCount)
     {
+        CancelDimensionRead(pane);
+        if (ArchivePath.Contains(path)) ResetDimensionSort(pane);
         var target = ItemsOf(pane);
         // Single Reset swap: with a column sort active, per-item Add would
         // sorted-insert into the ListCollectionView (O(n²) for the folder)
@@ -397,6 +405,7 @@ public partial class MainWindow
         }
 
         ApplyPendingSelection(grid, pane);
+        RefreshListingDimensions(pane, resort: true);
         ApplyGitBadges(pane);
         // Keep the FOLDERS tree's realized node in sync with the fresh
         // listing (folders created / renamed / deleted since last load).
@@ -443,6 +452,7 @@ public partial class MainWindow
     private void InvalidateListing(Pane pane)
     {
         _listingGenerations[pane] = ListingGeneration(pane) + 1;
+        CancelDimensionRead(pane);
         CancelDirectoryRefresh(pane);
         var previous = ReloadToken(pane);
         SetReloadToken(pane, null);

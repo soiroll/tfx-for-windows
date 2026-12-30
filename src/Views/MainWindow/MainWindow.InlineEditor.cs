@@ -50,9 +50,12 @@ public partial class MainWindow
         QuickEditorText.Select(0, 0);
         QuickEditorText.ScrollToHome();
         QuickEditorText.TextChanged += Editor_TextChanged;
+        QuickEditorText.SelectionChanged += Editor_CursorSelectionChanged;
+        QuickEditorText.LayoutUpdated += Editor_CursorLayoutUpdated;
         PreviewMouseDown += Editor_PreviewMouseDown;
         UpdateEditorHeader();
         QuickEditorText.Focus();
+        UpdateEditorCursor();
     }
 
     private void Editor_TextChanged(object sender, TextChangedEventArgs e) => UpdateEditorHeader();
@@ -112,6 +115,9 @@ public partial class MainWindow
     private void CloseEditor()
     {
         QuickEditorText.TextChanged -= Editor_TextChanged;
+        QuickEditorText.SelectionChanged -= Editor_CursorSelectionChanged;
+        QuickEditorText.LayoutUpdated -= Editor_CursorLayoutUpdated;
+        QuickEditorCursor.Visibility = Visibility.Collapsed;
         PreviewMouseDown -= Editor_PreviewMouseDown;
         _editorSession = null;
         _editorPrefix = '\0';
@@ -157,6 +163,7 @@ public partial class MainWindow
         InputMethod.SetIsInputMethodEnabled(QuickEditorText, mode == EditorMode.Insert);
         QuickEditorText.Select(position, 0);
         UpdateEditorHeader();
+        UpdateEditorCursor();
     }
 
     private void HandleEditorKey(KeyEventArgs e)

@@ -22,7 +22,8 @@ public sealed class FileItemComparer : IComparer, IComparer<FileItem>
         _direction = direction;
     }
 
-    internal bool SortsByPermission => _path == nameof(FileItem.PermissionText);
+    internal bool SortsByPermission => _path is nameof(FileItem.PermissionText) or nameof(FileItem.ModeText);
+    internal bool SortsByDimensions => _path == nameof(FileItem.PixelCount);
 
     public int Compare(object? x, object? y) => Compare(x as FileItem, y as FileItem);
 
@@ -37,6 +38,13 @@ public sealed class FileItemComparer : IComparer, IComparer<FileItem>
         if (!a.IsParent && b.IsParent) return 1;
         if (a.IsParent && b.IsParent) return 0;
 
+        if (SortsByDimensions)
+        {
+            var pixels = ImageDimensions.ComparePixelCounts(a.DimensionSortPixelCount, b.DimensionSortPixelCount,
+                _direction == ListSortDirection.Descending);
+            if (pixels != 0) return pixels;
+        }
+
         if (a.IsDirectory && !b.IsDirectory) return -1;
         if (!a.IsDirectory && b.IsDirectory) return 1;
 
@@ -47,8 +55,8 @@ public sealed class FileItemComparer : IComparer, IComparer<FileItem>
             nameof(FileItem.Size) => a.Size.CompareTo(b.Size),
             nameof(FileItem.Kind) => Culture.Compare(a.Kind, b.Kind, IgnoreCase),
             nameof(FileItem.OwnerText) => Culture.Compare(a.OwnerText, b.OwnerText, IgnoreCase),
-            nameof(FileItem.AttributeText) => Culture.Compare(a.AttributeText, b.AttributeText, IgnoreCase),
-            nameof(FileItem.PermissionText) => ComparePermissions(a.PermissionText, b.PermissionText),
+            nameof(FileItem.PermissionText) => Culture.Compare(a.PermissionText, b.PermissionText, IgnoreCase),
+            nameof(FileItem.ModeText) => CompareModes(a.ModeText, b.ModeText),
             _ => Culture.Compare(a.Name, b.Name, IgnoreCase)
         };
 
@@ -60,10 +68,10 @@ public sealed class FileItemComparer : IComparer, IComparer<FileItem>
         return _direction == ListSortDirection.Ascending ? cmp : -cmp;
     }
 
-    private static int ComparePermissions(string a, string b)
+    private static int CompareModes(string a, string b)
     {
-        var aOctal = FilePermissionReader.TryParseMode(a, out var aMode);
-        var bOctal = FilePermissionReader.TryParseMode(b, out var bMode);
+        var aOctal = PosixModeFormatter.TryParseMode(a, out var aMode);
+        var bOctal = PosixModeFormatter.TryParseMode(b, out var bMode);
         if (aOctal && bOctal) return aMode.CompareTo(bMode);
         if (aOctal != bOctal) return aOctal ? -1 : 1;
         return Culture.Compare(a, b, IgnoreCase);

@@ -31,6 +31,8 @@ public sealed class AppConfig
     public bool FileHistoryEnabled { get; private set; } = true;
     public int FileHistoryMaxEntries { get; private set; } = 100;
     public bool VimEnabled { get; private set; } = true;
+    public bool WindowsAclEnabled { get; private set; } = true;
+    public bool ShowWindowsPermissionDetails { get; private set; }
     private static readonly string[] DefaultPreviewFields =
         ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "encoding", "newline"];
     public IReadOnlyList<string> PreviewFields { get; private set; } = DefaultPreviewFields;
@@ -226,6 +228,14 @@ public sealed class AppConfig
                 case "vim" when key.Equals("enabled", StringComparison.OrdinalIgnoreCase):
                     if (TryParseBool(value, out var vimEnabled)) config.VimEnabled = vimEnabled;
                     else config.AddError($"Invalid vim.enabled: {value}");
+                    break;
+                case "permissions" when key.Equals("windowsAcl", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseBool(value, out var windowsAcl)) config.WindowsAclEnabled = windowsAcl;
+                    else config.AddError($"Invalid permissions.windowsAcl: {value}");
+                    break;
+                case "permissions" when key.Equals("showDetails", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseBool(value, out var showDetails)) config.ShowWindowsPermissionDetails = showDetails;
+                    else config.AddError($"Invalid permissions.showDetails: {value}");
                     break;
                 case "preview" when key.Equals("fields", StringComparison.OrdinalIgnoreCase):
                     if (TryParseStringArray(value, out var fields)
@@ -901,6 +911,10 @@ public sealed class AppConfig
 
         [vim]
         enabled = true
+
+        [permissions]
+        windowsAcl = true
+        showDetails = false
 
         [preview]
         fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]

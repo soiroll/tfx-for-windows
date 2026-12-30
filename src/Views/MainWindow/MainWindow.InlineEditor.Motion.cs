@@ -97,6 +97,7 @@ public partial class MainWindow
             QuickEditorText.Select(start, end - start);
         }
         else QuickEditorText.Select(position, 0);
+        UpdateEditorCursor();
     }
 
     private void MoveEditorVertical(int direction)
@@ -272,7 +273,14 @@ public partial class MainWindow
             match = text.IndexOf(_editorSearch, Math.Min(NextEditorCharacter(text, position), text.Length), StringComparison.Ordinal);
             if (match < 0) match = text.IndexOf(_editorSearch, StringComparison.Ordinal);
         }
-        if (match >= 0) MoveEditor(match);
+        if (match >= 0)
+        {
+            MoveEditor(match);
+            var line = QuickEditorText.GetLineIndexFromCharacterIndex(match);
+            if (line >= 0 && (line < QuickEditorText.GetFirstVisibleLineIndex() ||
+                             line > QuickEditorText.GetLastVisibleLineIndex()))
+                QuickEditorText.ScrollToLine(line);
+        }
         else SetStatus(Loc.F("Pattern not found: {0}", _editorSearch));
     }
 }

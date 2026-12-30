@@ -430,10 +430,11 @@
                                 <DataGridTextColumn x:Name="LeftDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="LeftTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="LeftSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftDimensionsColumn" Header="Dimensions" Binding="{Binding DimensionsText}" SortMemberPath="PixelCount" Width="110" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" Visibility="Collapsed" />
                                 <DataGridTextColumn x:Name="LeftDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="LeftOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="LeftAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="LeftPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftAttributeColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="LeftPermissionColumn" Header="Mode" Binding="{Binding ModeText}" SortMemberPath="ModeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="LeftIconView" Visibility="Collapsed" ItemsSource="{Binding LeftItems}"
@@ -498,10 +499,11 @@
                                 <DataGridTextColumn x:Name="RightDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="RightTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="RightSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightDimensionsColumn" Header="Dimensions" Binding="{Binding DimensionsText}" SortMemberPath="PixelCount" Width="110" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" Visibility="Collapsed" />
                                 <DataGridTextColumn x:Name="RightDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="RightOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="RightAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="RightPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightAttributeColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="RightPermissionColumn" Header="Mode" Binding="{Binding ModeText}" SortMemberPath="ModeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="RightIconView" Visibility="Collapsed" ItemsSource="{Binding RightItems}"
@@ -566,10 +568,11 @@
                                 <DataGridTextColumn x:Name="BottomLeftDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomLeftTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomLeftSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomLeftDimensionsColumn" Header="Dimensions" Binding="{Binding DimensionsText}" SortMemberPath="PixelCount" Width="110" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" Visibility="Collapsed" />
                                 <DataGridTextColumn x:Name="BottomLeftDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomLeftOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="BottomLeftAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="BottomLeftPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomLeftAttributeColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomLeftPermissionColumn" Header="Mode" Binding="{Binding ModeText}" SortMemberPath="ModeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="BottomLeftIconView" Visibility="Collapsed" ItemsSource="{Binding BottomLeftItems}"
@@ -634,10 +637,11 @@
                                 <DataGridTextColumn x:Name="BottomRightDateModifiedColumn" Header="Date modified" Binding="{Binding ModifiedText}" SortMemberPath="Modified" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomRightTypeColumn" Header="Type" Binding="{Binding Kind}" SortMemberPath="Kind" Width="110" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomRightSizeColumn" Header="Size" Binding="{Binding SizeText}" SortMemberPath="Size" Width="95" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomRightDimensionsColumn" Header="Dimensions" Binding="{Binding DimensionsText}" SortMemberPath="PixelCount" Width="110" ElementStyle="{StaticResource RightAlignedCellText}" CanUserResize="True" Visibility="Collapsed" />
                                 <DataGridTextColumn x:Name="BottomRightDateCreatedColumn" Header="Date created" Binding="{Binding CreatedText}" SortMemberPath="Created" Width="155" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                                 <DataGridTextColumn x:Name="BottomRightOwnerColumn" Header="Owner" Binding="{Binding OwnerText}" SortMemberPath="OwnerText" Width="160" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="BottomRightAttributeColumn" Header="Attribute" Binding="{Binding AttributeText}" SortMemberPath="AttributeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
-                                <DataGridTextColumn x:Name="BottomRightPermissionColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomRightAttributeColumn" Header="Permission" Binding="{Binding PermissionText}" SortMemberPath="PermissionText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
+                                <DataGridTextColumn x:Name="BottomRightPermissionColumn" Header="Mode" Binding="{Binding ModeText}" SortMemberPath="ModeText" Width="90" ElementStyle="{StaticResource ListingCellText}" CanUserResize="True" />
                             </DataGrid.Columns>
                         </DataGrid>
                         <ListBox x:Name="BottomRightIconView" Visibility="Collapsed" ItemsSource="{Binding BottomRightItems}"
@@ -707,8 +711,13 @@
                             <Image x:Name="QuickPreviewImage" Margin="10" Stretch="Uniform" Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality" />
                             <TextBox x:Name="QuickEditorText" Visibility="Collapsed" AcceptsReturn="True" AcceptsTab="True" IsReadOnly="True"
                                      IsReadOnlyCaretVisible="True" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                     ScrollViewer.ScrollChanged="Editor_CursorScrollChanged"
                                      Background="{DynamicResource TfxInput}" Foreground="{DynamicResource TfxForeground}" BorderThickness="0"
                                      Padding="10,6" FontFamily="Consolas, Yu Gothic UI" />
+                            <Canvas x:Name="QuickEditorCursorLayer" IsHitTestVisible="False">
+                                <Border x:Name="QuickEditorCursor" Visibility="Collapsed" BorderThickness="1"
+                                        BorderBrush="{DynamicResource TfxAccent}" Background="{DynamicResource TfxSelectionOverlay}" />
+                            </Canvas>
                         </Grid>
                     </DockPanel>
                 </Border>

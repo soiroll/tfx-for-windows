@@ -412,6 +412,7 @@ public partial class MainWindow
                 _syncingSelection = syncing;
             }
         }
+        RefreshListingDimensions(pane);
         // The FOLDERS tree has no watcher of its own: mirror the subfolder set
         // this refresh just observed onto the realized tree node.
         SyncTreeNodeToListing(path, newItems);
@@ -516,7 +517,7 @@ public partial class MainWindow
     private static void MergeOrReplace(ObservableCollection<FileItem> items, int index, FileItem fresh)
     {
         var existing = items[index];
-        if (!string.Equals(existing.Name, fresh.Name, StringComparison.Ordinal))
+        if (!string.Equals(existing.Name, fresh.Name, StringComparison.Ordinal) || existing.IsDirectory != fresh.IsDirectory)
         {
             // A case-only rename changes the immutable Name and FullPath.
             items[index] = fresh;

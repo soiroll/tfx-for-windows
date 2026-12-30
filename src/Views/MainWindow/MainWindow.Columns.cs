@@ -27,10 +27,12 @@ public partial class MainWindow
             new("DateModified", Loc.T("Date modified"), LeftDateModifiedColumn, RightDateModifiedColumn, BottomLeftDateModifiedColumn, BottomRightDateModifiedColumn),
             new("Type", Loc.T("Type"), LeftTypeColumn, RightTypeColumn, BottomLeftTypeColumn, BottomRightTypeColumn),
             new("Size", Loc.T("Size"), LeftSizeColumn, RightSizeColumn, BottomLeftSizeColumn, BottomRightSizeColumn),
+            new(DimensionsColumnId, Loc.T("Dimensions"), LeftDimensionsColumn, RightDimensionsColumn, BottomLeftDimensionsColumn, BottomRightDimensionsColumn),
             new("DateCreated", Loc.T("Date created"), LeftDateCreatedColumn, RightDateCreatedColumn, BottomLeftDateCreatedColumn, BottomRightDateCreatedColumn),
             new("Owner", Loc.T("Owner"), LeftOwnerColumn, RightOwnerColumn, BottomLeftOwnerColumn, BottomRightOwnerColumn),
-            new("Attribute", Loc.T("Attribute"), LeftAttributeColumn, RightAttributeColumn, BottomLeftAttributeColumn, BottomRightAttributeColumn),
-            new("Permission", Loc.T("Permission"), LeftPermissionColumn, RightPermissionColumn, BottomLeftPermissionColumn, BottomRightPermissionColumn)
+            // Keep the saved IDs so the renamed columns retain their visibility and order.
+            new("Attribute", Loc.T("Permission"), LeftAttributeColumn, RightAttributeColumn, BottomLeftAttributeColumn, BottomRightAttributeColumn),
+            new("Permission", Loc.T("Mode"), LeftPermissionColumn, RightPermissionColumn, BottomLeftPermissionColumn, BottomRightPermissionColumn)
         };
         foreach (var def in defs)
         {
@@ -67,12 +69,7 @@ public partial class MainWindow
 
         if (_settings.VisibleFileColumns.Count == 0)
         {
-            _settings.VisibleFileColumns = _fileColumns.Select(c => c.Id).ToList();
-        }
-        else if (!savedOrder.Contains("Permission", StringComparer.OrdinalIgnoreCase)
-                 && !_settings.VisibleFileColumns.Contains("Permission", StringComparer.OrdinalIgnoreCase))
-        {
-            _settings.VisibleFileColumns.Add("Permission");
+            _settings.VisibleFileColumns = _fileColumns.Where(c => c.Id != DimensionsColumnId).Select(c => c.Id).ToList();
         }
     }
 
@@ -167,6 +164,10 @@ public partial class MainWindow
 
         e.Handled = true;
 
+        var pane = PaneOf(grid);
+        var sortByDimensions = e.Column.SortMemberPath == nameof(FileItem.PixelCount);
+        if (sortByDimensions && !CanReadDimensions(pane)) return;
+
         var direction = e.Column.SortDirection != ListSortDirection.Ascending
             ? ListSortDirection.Ascending
             : ListSortDirection.Descending;
@@ -180,10 +181,13 @@ public partial class MainWindow
         }
         e.Column.SortDirection = direction;
 
-        var pane = PaneOf(grid);
         var comparer = new FileItemComparer(e.Column.SortMemberPath ?? "Name", direction);
         _paneSorts[pane] = comparer;
-        if (IsPaneInSearchMode(pane))
+        if (sortByDimensions)
+        {
+            RefreshListingDimensions(pane, resort: true);
+        }
+        else if (IsPaneInSearchMode(pane))
         {
             RequestSearchSort(comparer);
         }
@@ -330,14 +334,23 @@ public partial class MainWindow
 
     private void SetColumnVisibleInternal(FileColumnDefinition column, bool visible)
     {
+        var hadPermissionColumn = IsPermissionColumnVisible();
         foreach (var gridColumn in column.All)
             gridColumn.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         _settings.VisibleFileColumns = _fileColumns.Where(c => c.Left.Visibility == Visibility.Visible).Select(c => c.Id).ToList();
-        if (column.Id == "Permission") UpdateSearchPermissionVisibility(visible);
-        if (column.Id is "Owner" or "Permission")
+        if (column.Id == DimensionsColumnId) UpdateDimensionColumnVisibility(visible);
+        var hasPermissionColumn = IsPermissionColumnVisible();
+        var permissionVisibilityChanged = hadPermissionColumn != hasPermissionColumn;
+        if (permissionVisibilityChanged) UpdateSearchPermissionVisibility(hasPermissionColumn);
+        if (column.Id == "Owner" || permissionVisibilityChanged)
         {
             foreach (var pane in VisiblePanes)
             {
+                if (permissionVisibilityChanged && !hasPermissionColumn)
+                {
+                    ReloadToken(pane)?.Cancel();
+                    CancelDirectoryRefresh(pane);
+                }
                 RequestDeferredRefresh(pane);
                 ResumeDeferredRefresh(pane);
             }

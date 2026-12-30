@@ -30,7 +30,7 @@ public partial class MainWindow
 
     // Dispatcher-owned state. Only a matching revision may publish a worker's
     // output; file operations, new headers and navigation invalidate snapshots.
-    private sealed class SearchOrderSession(Pane pane, FileItemComparer? comparer, bool includePermission)
+    private sealed class SearchOrderSession(Pane pane, FileItemComparer? comparer, bool includePermission, bool windowsAcl)
     {
         public Pane Pane { get; } = pane;
         public FileItemComparer? RequestedSort = comparer;
@@ -46,6 +46,7 @@ public partial class MainWindow
         public CancellationTokenSource? PruneRead;
         public bool PrunePending;
         public bool IncludePermission = includePermission;
+        public bool WindowsAcl = windowsAcl;
         public bool PermissionRefreshPending;
         public CancellationTokenSource? PermissionRead;
         // Permission reads are serialized by PublishGate. Remember a failed
@@ -183,6 +184,7 @@ public partial class MainWindow
 
         InvalidateNavigation(pane);
         InvalidateListing(pane);
+        ResetDimensionSort(pane);
         var cts = new CancellationTokenSource();
         var progress = new SubfolderSearchProgress();
         _subfolderSearchCts = cts;
@@ -194,7 +196,8 @@ public partial class MainWindow
         _subfolderSearchMatches = 0;
         _subfolderSearchProgress = progress;
         _subfolderSearchStopwatch.Restart();
-        var session = new SearchOrderSession(pane, _paneSorts.GetValueOrDefault(pane), IsFileColumnVisible("Permission"));
+        var session = new SearchOrderSession(pane, _paneSorts.GetValueOrDefault(pane),
+            IsPermissionColumnVisible(), _config.WindowsAclEnabled);
         _searchOrderSession = session;
         var target = ItemsOf(pane);
         _syncingSelection = true;
@@ -333,13 +336,16 @@ public partial class MainWindow
 
     private async void UpdateSearchPermissionVisibility(bool visible)
     {
-        if (_searchOrderSession is not { } session || session.IncludePermission == visible) return;
+        var windowsAcl = _config.WindowsAclEnabled;
+        if (_searchOrderSession is not { } session ||
+            session.IncludePermission == visible && session.WindowsAcl == windowsAcl) return;
         session.IncludePermission = visible;
+        session.WindowsAcl = windowsAcl;
         session.PermissionRefreshPending = visible;
         session.Revision++;
+        session.PermissionRead?.Cancel();
         if (!visible)
         {
-            session.PermissionRead?.Cancel();
             return;
         }
 
@@ -359,8 +365,9 @@ public partial class MainWindow
         session.PermissionRead = read;
         try
         {
+            var windowsAcl = session.WindowsAcl;
             var permissions = await RunListingReadAsync(session.Pane, () =>
-                FilePermissionReader.ReadAll(candidates, read.Token, session.UnavailablePermissionDistributions), read.Token);
+                FilePermissionReader.ReadAll(candidates, windowsAcl, read.Token, session.UnavailablePermissionDistributions), read.Token);
             if (read.IsCancellationRequested || !ReferenceEquals(_searchOrderSession, session) || !session.IncludePermission)
                 return false;
 

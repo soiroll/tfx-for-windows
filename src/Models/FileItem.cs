@@ -10,7 +10,12 @@ public sealed class FileItem : INotifyPropertyChanged
 {
     public required string Name { get; init; }
     public required string FullPath { get; init; }
-    public required string Kind { get; init; }
+    private string _kind = "";
+    public required string Kind
+    {
+        get => _kind;
+        set { if (_kind != value) { _kind = value; Raise(nameof(Kind)); } }
+    }
     public bool IsDirectory { get; init; }
     public bool IsParent { get; init; }
     /// <summary>
@@ -18,9 +23,23 @@ public sealed class FileItem : INotifyPropertyChanged
     /// is the path relative to the searched folder, not the bare file name.
     /// </summary>
     public bool IsSearchResult { get; init; }
-    public DateTime Created { get; init; }
+    private DateTime _created;
+    public DateTime Created
+    {
+        get => _created;
+        set
+        {
+            if (_created == value) return;
+            _created = value;
+            _createdText = null;
+            InvalidateDimensions();
+            Raise(nameof(Created));
+            Raise(nameof(CreatedText));
+        }
+    }
     private string? _createdText;
     public string CreatedText => _createdText ??= FormatDate(Created);
+    internal FileAttributes FileSystemAttributes { get; private set; }
     public ImageSource? Icon { get; init; }
     public ImageSource? LargeIcon { get; init; }
 
@@ -64,25 +83,58 @@ public sealed class FileItem : INotifyPropertyChanged
     /// </summary>
     public string IconGlyph { get; init; } = DocumentGlyph;
 
-    // These five change when a file is modified externally. They use backing
+    // These fields change when a file is modified externally. They use backing
     // fields with INPC so the DataGrid re-renders the row when DiffApply detects
     // a metadata change and calls UpdateMutableFrom.
     private long _size;
     private DateTime _modified;
     private string? _sizeText;
     private string? _modifiedText;
+    private ImageDimensions? _dimensions;
+    private bool _dimensionsPending;
+    internal bool DimensionsLoaded { get; private set; }
+    public long? PixelCount => _dimensions?.PixelCount;
+    internal long? DimensionSortPixelCount { get; private set; }
+    internal void CaptureDimensionSortValue() => DimensionSortPixelCount = PixelCount;
+    public string DimensionsText => _dimensionsPending ? "…" : _dimensions?.ToString() ?? "—";
+
+    internal void SetDimensionsPending(bool pending)
+    {
+        if (_dimensionsPending == pending) return;
+        _dimensionsPending = pending;
+        Raise(nameof(DimensionsText));
+    }
+
+    internal void SetDimensions(ImageDimensions? dimensions)
+    {
+        _dimensions = dimensions;
+        DimensionsLoaded = true;
+        _dimensionsPending = false;
+        Raise(nameof(DimensionsText));
+        Raise(nameof(PixelCount));
+    }
+
+    private void InvalidateDimensions()
+    {
+        if (!DimensionsLoaded && !_dimensionsPending) return;
+        _dimensions = null;
+        DimensionsLoaded = false;
+        _dimensionsPending = false;
+        Raise(nameof(DimensionsText));
+        Raise(nameof(PixelCount));
+    }
     private string _ownerText = "";
-    private string _attributeText = "";
     private FilePermissionInfo _permission = FilePermissionInfo.Unavailable;
-    public string PermissionText => IsParent ? "" : _permission.ColumnText;
-    public string AccessText => IsParent ? "" : _permission.AccessText;
+    public string PermissionText => IsParent ? "" : _permission.PermissionText;
+    public string ModeText => IsParent ? "" : _permission.ModeText;
+    internal FilePermissionInfo Permission => _permission;
 
     internal void SetPermission(FilePermissionInfo permission)
     {
         if (_permission == permission) return;
         _permission = permission;
         Raise(nameof(PermissionText));
-        Raise(nameof(AccessText));
+        Raise(nameof(ModeText));
     }
 
     internal void CopyPermissionFrom(FileItem source) => SetPermission(source._permission);
@@ -95,6 +147,7 @@ public sealed class FileItem : INotifyPropertyChanged
             if (_size == value) return;
             _size = value;
             _sizeText = null;
+            InvalidateDimensions();
             Raise(nameof(Size));
             Raise(nameof(SizeText));
         }
@@ -107,6 +160,7 @@ public sealed class FileItem : INotifyPropertyChanged
             if (_modified == value) return;
             _modified = value;
             _modifiedText = null;
+            InvalidateDimensions();
             Raise(nameof(Modified));
             Raise(nameof(ModifiedText));
         }
@@ -119,18 +173,12 @@ public sealed class FileItem : INotifyPropertyChanged
         get => _ownerText;
         set { if (_ownerText != value) { _ownerText = value; Raise(nameof(OwnerText)); } }
     }
-    public string AttributeText
-    {
-        get => _attributeText;
-        set { if (_attributeText != value) { _attributeText = value; Raise(nameof(AttributeText)); } }
-    }
-
     private void Raise(string propertyName) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 
     /// <summary>
     /// Copies metadata that can change externally (size, modified time,
-    /// attributes, owner) from <paramref name="source"/> into this instance,
+    /// kind, owner, permissions) from <paramref name="source"/> into this instance,
     /// raising <see cref="PropertyChanged"/> for any field that actually
     /// differs. Called by <c>DiffApply</c> when a same-named row is seen with
     /// new file-system metadata, so the DataGrid re-renders that single row
@@ -138,10 +186,16 @@ public sealed class FileItem : INotifyPropertyChanged
     /// </summary>
     public void UpdateMutableFrom(FileItem source)
     {
+        Kind = source.Kind;
+        Created = source.Created;
         Size = source.Size;
         Modified = source.Modified;
+        if (FileSystemAttributes != source.FileSystemAttributes)
+        {
+            FileSystemAttributes = source.FileSystemAttributes;
+            InvalidateDimensions();
+        }
         OwnerText = source.OwnerText;
-        AttributeText = source.AttributeText;
         SetPermission(source._permission);
     }
 
@@ -151,10 +205,12 @@ public sealed class FileItem : INotifyPropertyChanged
     /// <c>DiffApply</c> to call <see cref="UpdateMutableFrom"/>.
     /// </summary>
     public bool HasMutableDifferenceFrom(FileItem other) =>
-        Size != other.Size
+        Kind != other.Kind
+        || Created != other.Created
+        || FileSystemAttributes != other.FileSystemAttributes
+        || Size != other.Size
         || Modified != other.Modified
         || !string.Equals(OwnerText, other.OwnerText, StringComparison.Ordinal)
-        || !string.Equals(AttributeText, other.AttributeText, StringComparison.Ordinal)
         || _permission != other._permission;
 
     private ImageSource? _thumbnail;
@@ -258,7 +314,6 @@ public sealed class FileItem : INotifyPropertyChanged
         Kind = Loc.T("Parent folder"),
         IsDirectory = true,
         IsParent = true,
-        AttributeText = Loc.T("Directory"),
         IconGlyph = FolderGlyph,
         Icon = loadSmallIcon ? IconCache.GetFolderIcon() : null,
         LargeIcon = loadLargeIcon ? IconCache.GetFolderIconLarge() : null
@@ -284,13 +339,13 @@ public sealed class FileItem : INotifyPropertyChanged
         {
             Name = searchName ?? info.Name,
             FullPath = info.FullName,
-            Kind = Loc.T("File folder"),
+            Kind = FileKindReader.Describe(info, Loc.T("Folder")),
+            FileSystemAttributes = info.Attributes,
             IsDirectory = true,
             IsSearchResult = searchName is not null,
             Modified = modified,
             Created = created,
             OwnerText = includeOwner ? SafeOwner(info) : "",
-            AttributeText = FormatAttributes(info.Attributes),
             // Search rows historically use the default document glyph.
             IconGlyph = searchName is null ? FolderGlyph : DocumentGlyph,
             Icon = loadSmallIcon ? IconCache.GetFolderIcon() : null,
@@ -311,7 +366,7 @@ public sealed class FileItem : INotifyPropertyChanged
         var fullPath = ArchivePath.Combine(archiveFile, entryPath);
         var ext = isDirectory ? "" : Path.GetExtension(name);
         var kind = isDirectory
-            ? Loc.T("File folder")
+            ? Loc.T("Folder")
             : string.IsNullOrWhiteSpace(ext)
                 ? Loc.T("File")
                 : Loc.F("{0} File", ext.TrimStart('.').ToUpperInvariant());
@@ -325,7 +380,6 @@ public sealed class FileItem : INotifyPropertyChanged
             Modified = modified,
             Created = DateTime.MinValue,
             OwnerText = "",
-            AttributeText = isDirectory ? Loc.T("Directory") : "",
             IconGlyph = GlyphForName(name, isDirectory),
             Icon = isDirectory
                 ? (loadSmallIcon ? IconCache.GetFolderIcon() : null)
@@ -366,13 +420,13 @@ public sealed class FileItem : INotifyPropertyChanged
         {
             Name = searchName ?? info.Name,
             FullPath = info.FullName,
-            Kind = type.Kind,
+            Kind = FileKindReader.Describe(info, type.Kind),
+            FileSystemAttributes = info.Attributes,
             IsSearchResult = searchName is not null,
             Size = info.Length,
             Modified = modified,
             Created = created,
             OwnerText = includeOwner ? SafeOwner(info) : "",
-            AttributeText = FormatAttributes(info.Attributes),
             IconGlyph = searchName is null || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
                 ? type.Glyph : DocumentGlyph,
             Icon = loadSmallIcon ? IconCache.GetFileIcon(info.FullName) : null,
@@ -421,25 +475,5 @@ public sealed class FileItem : INotifyPropertyChanged
         {
             return "";
         }
-    }
-
-    private static string FormatAttributes(FileAttributes attributes)
-    {
-        // Every row uses one of only eight combinations. Share the strings
-        // rather than allocating the same formatted attribute text per entry.
-        var isDirectory = (attributes & FileAttributes.Directory) != 0;
-        var readable = (attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0;
-        var writable = (attributes & FileAttributes.ReadOnly) == 0;
-        return (isDirectory, readable, writable) switch
-        {
-            (true, true, true) => "drwxrwx",
-            (true, true, false) => "dr-xr-x",
-            (true, false, true) => "d-wx-wx",
-            (true, false, false) => "d--x--x",
-            (false, true, true) => "-rw-rw-",
-            (false, true, false) => "-r--r--",
-            (false, false, true) => "--w--w-",
-            _ => "-------"
-        };
     }
 }
