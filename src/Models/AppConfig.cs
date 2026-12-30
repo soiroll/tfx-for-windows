@@ -36,6 +36,8 @@ public sealed class AppConfig
     private static readonly string[] DefaultPreviewFields =
         ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "encoding", "newline"];
     public IReadOnlyList<string> PreviewFields { get; private set; } = DefaultPreviewFields;
+    public bool HideMetadataWhenRendered { get; private set; }
+    public string QuickPreviewScope { get; private set; } = "auto";
     public Dictionary<string, AppShortcut> Shortcuts { get; } = new(StringComparer.OrdinalIgnoreCase);
     public TerminalConfig Terminal { get; } = new();
     public Dictionary<string, string> OpenWith { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -247,6 +249,15 @@ public sealed class AppConfig
                         config.PreviewFields = normalized;
                     }
                     else config.AddError($"Invalid preview.fields: {value}");
+                    break;
+                case "preview" when key.Equals("hideMetadataWhenRendered", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseBool(value, out var hideMetadataWhenRendered)) config.HideMetadataWhenRendered = hideMetadataWhenRendered;
+                    else config.AddError($"Invalid preview.hideMetadataWhenRendered: {value}");
+                    break;
+                case "preview" when key.Equals("quickPreviewScope", StringComparison.OrdinalIgnoreCase):
+                    if (TryParseString(value, out var scope) && (scope.Equals("auto", StringComparison.OrdinalIgnoreCase) || scope.Equals("active", StringComparison.OrdinalIgnoreCase) || scope.Equals("all", StringComparison.OrdinalIgnoreCase)))
+                        config.QuickPreviewScope = scope.ToLowerInvariant();
+                    else config.AddError($"Invalid preview.quickPreviewScope: {value}");
                     break;
                 case "terminal":
                     ParseTerminal(config, key, value);
@@ -918,6 +929,8 @@ public sealed class AppConfig
 
         [preview]
         fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
+        hideMetadataWhenRendered = false
+        quickPreviewScope = "auto"
 
         # Windows-native shortcuts.
         [shortcuts]

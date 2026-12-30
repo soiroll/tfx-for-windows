@@ -94,12 +94,18 @@ internal static class PreviewLoader
         cancellationToken.ThrowIfCancellationRequested();
         using var stream = File.OpenRead(path);
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-        var width = decoder.Frames[0].PixelWidth;
-        var height = decoder.Frames[0].PixelHeight;
+        var frame = decoder.Frames[0];
+        var width = frame.PixelWidth;
+        var height = frame.PixelHeight;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Decode from the same file handle used to read the original size.
+        // OnLoad makes the bitmap independent of the stream before disposal.
+        stream.Position = 0;
         var image = new BitmapImage();
         image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad;
-        image.UriSource = new Uri(path);
+        image.StreamSource = stream;
         image.DecodePixelWidth = 900;
         image.EndInit();
         image.Freeze();

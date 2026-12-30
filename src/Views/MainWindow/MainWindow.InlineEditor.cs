@@ -45,13 +45,7 @@ public partial class MainWindow
         _editorSearch = "";
         _editorRegister = null;
         _editorPreferredColumn = null;
-        // The same overlay hosts read-only quick preview and the editor. Limit
-        // the latter to the active pane, including in four-pane layout.
-        var pane = BorderOf(ActivePane);
-        Grid.SetColumn(QuickPreviewOverlay, Grid.GetColumn(pane));
-        Grid.SetRow(QuickPreviewOverlay, Grid.GetRow(pane));
-        Grid.SetColumnSpan(QuickPreviewOverlay, 1);
-        Grid.SetRowSpan(QuickPreviewOverlay, 1);
+        SetQuickPreviewScope(editor: true);
         QuickPreviewScroll.Visibility = Visibility.Collapsed;
         QuickEditorCommand.Visibility = Visibility.Collapsed;
         QuickEditorText.Visibility = Visibility.Visible;

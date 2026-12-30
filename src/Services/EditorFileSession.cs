@@ -22,7 +22,7 @@ internal sealed class EditorFileSession
     public string Path { get; }
     public Utf8EditorDocument Document { get; }
 
-    public bool IsDirty(string text) => _savedText != Utf8EditorDocument.Normalize(text);
+    public bool IsDirty(string text) => !Utf8EditorDocument.EqualsNormalized(_savedText, text);
 
     public static EditorFileSession? TryOpen(string path, CancellationToken token)
     {

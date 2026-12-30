@@ -6,6 +6,28 @@ namespace Tfx.Tests;
 public sealed class Utf8EditorDocumentTests
 {
     [Theory]
+    [InlineData("", "", true)]
+    [InlineData("", "\r", false)]
+    [InlineData("\n", "", false)]
+    [InlineData("one\ntwo\n", "one\r\ntwo\r\n", true)]
+    [InlineData("one\ntwo\n", "one\rtwo\r", true)]
+    [InlineData("\n\n\n", "\r\r\n\n", true)]
+    [InlineData("a\nb\nc\n", "a\r\nb\rc\n", true)]
+    [InlineData("日本語\n😀\n", "日本語\r\n😀\r", true)]
+    [InlineData("a\n😀", "a\r\n😃", false)]
+    [InlineData("a\nb", "x\r\nb", false)]
+    [InlineData("a\nb", "a\r\nc", false)]
+    [InlineData("a\nb", "a\r\nb\n", false)]
+    [InlineData("a\nb\n", "a\r\nb", false)]
+    [InlineData("a", "a\r\n", false)]
+    [InlineData("abc", "abc", true)]
+    [InlineData("abc", "abx", false)]
+    public void ComparesNormalizedText(string normalized, string text, bool equal)
+    {
+        Assert.Equal(equal, Utf8EditorDocument.EqualsNormalized(normalized, text));
+    }
+
+    [Theory]
     [InlineData(false, "\n")]
     [InlineData(true, "\n")]
     [InlineData(false, "\r\n")]

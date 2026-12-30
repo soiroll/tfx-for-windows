@@ -44,6 +44,31 @@ public sealed class Utf8EditorDocument
 
     public static string Normalize(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
+    /// <summary>Compares LF-normalized text with editor input without creating a normalized copy.</summary>
+    public static bool EqualsNormalized(string normalized, string text)
+    {
+        if (text.Length < normalized.Length) return false;
+        var firstCr = text.IndexOf('\r');
+        if (firstCr < 0) return normalized == text;
+
+        if (firstCr >= normalized.Length || !text.AsSpan(0, firstCr).SequenceEqual(normalized.AsSpan(0, firstCr)))
+            return false;
+
+        var index = firstCr;
+        for (var i = firstCr; i < text.Length; i++)
+        {
+            var character = text[i];
+            if (character == '\r')
+            {
+                character = '\n';
+                if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+            }
+
+            if (index >= normalized.Length || normalized[index++] != character) return false;
+        }
+        return index == normalized.Length;
+    }
+
     public byte[] Encode(string text)
     {
         // WPF supplies CRLF for newly inserted line breaks. Save in the original style.

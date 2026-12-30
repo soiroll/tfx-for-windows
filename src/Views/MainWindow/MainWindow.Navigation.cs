@@ -376,6 +376,9 @@ public partial class MainWindow
             if (ListingGeneration(pane) == generation)
             {
                 SetReloadToken(pane, null);
+                // Resume dimension reads for the current rows, including
+                // the retained listing if this reload failed or was canceled.
+                RefreshListingDimensions(pane, resort: true);
                 ResumeDeferredRefresh(pane);
             }
             cts.Dispose();

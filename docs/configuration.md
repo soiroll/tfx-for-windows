@@ -97,6 +97,7 @@ showDetails = false
 
 [preview]
 fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
+hideMetadataWhenRendered = false
 
 [shortcuts]
 reload = "f5"
@@ -474,9 +475,15 @@ Space opens an eligible UTF-8 text file (at most 1 MiB) in the in-pane editor's 
 
 ### `[preview]`
 
+`quickPreviewScope` controls the Space preview and editor area: `"active"` covers the active pane, `"all"` covers all file panes, and the default `"auto"` uses the active pane for the editor and all panes for read-only previews.
+
 The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `encoding`, and `newline`. The Permission and Mode columns show symbolic access and its summary separately. The preview `access` field combines them, for example `rwx Mod`. The legacy `attributes` field is accepted for compatibility and is no longer displayed. The existing column visibility and order settings carry over to the renamed columns.
 
 The `dimensions` field shows the original image width and height. When `size` is included without `dimensions`, dimensions follow it automatically.
+
+Set `hideMetadataWhenRendered = true` to hide the file information during rendered Markdown, HTML, CSV, TSV and JSON previews, giving the content more vertical space. Status messages and warnings remain visible. The metadata returns when switching to source view or when rendering fails. The default is `false`.
+
+If JSON formatting succeeds but syntax highlighting fails, the formatted content remains visible and the metadata stays hidden.
 
 ### `[permissions]`
 
@@ -485,6 +492,8 @@ The `dimensions` field shows the original image width and height. When `size` is
 WSL displays POSIX symbolic access, including setuid, setgid and sticky bits, and the octal mode (for example `rwsr-xr-x 4755`). The Windows ACL setting has no effect on WSL. WSL mode retrieval invokes the selected trusted distribution's `/usr/bin/stat` as its default user, without shell expansion and with bounded execution time.
 
 The file list identifies symbolic links as `S-link`, junctions separately, and hidden items using the existing hidden-item filter. The optional Dimensions column reads image dimensions in the background only when visible in a regular folder listing. It sorts by width × height after dimension reads finish, keeping the previous order while reads are pending. Unavailable values remain at the end. Recursive search results do not trigger dimension reads. Reparse points, offline files and unsupported images have no listing dimensions. While reads are pending, the list shows `…`; unavailable values show `—`. Hiding Dimensions cancels pending reads and resets an active dimension sort to name order.
+
+In ordinary view, dimensions are loaded for realized rows as you scroll. Sorting by dimensions loads all candidates.
 
 ### `[terminal]`
 

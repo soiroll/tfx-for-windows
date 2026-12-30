@@ -83,13 +83,14 @@ public partial class MainWindow
     private static readonly TimeSpan PreviewDebounce = TimeSpan.FromMilliseconds(120);
 
     private FileItem? _previewItem;
+    private bool _isRenderedPreview;
     // Allows external (https) images for the *current* preview render only. Reset
     // on every UpdatePreview so the permission is never remembered — the user
     // must press the "Load images" button again for each preview, even when
     // re-selecting the same file.
     private bool _allowExternalImagesOnce;
     private readonly PreviewNavigation _previewNavigation = new();
-    private string? _renderedPreviewSource;
+    private (string Text, bool IsRendered)? _renderedPreviewFallback;
     private bool _pendingExternalImages;
     private Task<bool>? _webViewInitTask;
     private DispatcherTimer? _previewDebounceTimer;
@@ -204,6 +205,7 @@ public partial class MainWindow
             {
                 // Tree nodes carry only paths. Read the same folder metadata as
                 // listing rows without blocking the dispatcher on slow drives.
+                var includeOwner = _config.PreviewFields.Contains("owner", StringComparer.OrdinalIgnoreCase);
                 var folder = await Task.Run(() =>
                 {
                     var directory = new DirectoryInfo(treeFolderPath);
@@ -213,7 +215,7 @@ public partial class MainWindow
                     }
                     token.ThrowIfCancellationRequested();
                     return FileItem.FromDirectory(directory, loadSmallIcon: false,
-                        loadLargeIcon: false, includeOwner: true);
+                        loadLargeIcon: false, includeOwner: includeOwner);
                 }, token);
                 if (token.IsCancellationRequested)
                 {
@@ -262,7 +264,11 @@ public partial class MainWindow
                     if (image.Image is not null) MultiImagePreview.Children.Add(new Image { Source = image.Image, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 0, 8) });
                 }
                 catch (OperationCanceledException) { return; }
-                catch (Exception ex) { MultiImagePreview.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap }); }
+                catch (Exception ex)
+                {
+                    if (token.IsCancellationRequested) return;
+                    MultiImagePreview.Children.Add(new TextBlock { Text = ex.Message, TextWrapping = TextWrapping.Wrap });
+                }
             }
             return;
         }
@@ -352,6 +358,7 @@ public partial class MainWindow
         {
             if (!token.IsCancellationRequested)
             {
+                SetRenderedPreview(false);
                 AppendPreviewStatus(Loc.F("Preview error: {0}", ex.Message));
             }
         }
@@ -453,6 +460,7 @@ public partial class MainWindow
 
     private void ClearPreviewMetadata()
     {
+        _isRenderedPreview = false;
         PreviewMetadata.Children.Clear();
         PreviewMetadata.RowDefinitions.Clear();
         SetPreviewStatus("");
@@ -468,9 +476,19 @@ public partial class MainWindow
     private void AppendPreviewStatus(string text) =>
         SetPreviewStatus(string.IsNullOrEmpty(InfoPreview.Text) ? text : $"{InfoPreview.Text}\n{text}");
 
-    private void UpdatePreviewFooterVisibility() =>
-        PreviewInfoHost.Visibility = PreviewMetadata.Children.Count > 0 || InfoPreview.Visibility == Visibility.Visible
+    private void SetRenderedPreview(bool isRendered)
+    {
+        _isRenderedPreview = isRendered;
+        UpdatePreviewFooterVisibility();
+    }
+
+    private void UpdatePreviewFooterVisibility()
+    {
+        var showMetadata = PreviewMetadata.Children.Count > 0 && !(_config.HideMetadataWhenRendered && _isRenderedPreview);
+        PreviewMetadata.Visibility = showMetadata ? Visibility.Visible : Visibility.Collapsed;
+        PreviewInfoHost.Visibility = showMetadata || InfoPreview.Visibility == Visibility.Visible
             ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void PreviewHost_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -504,7 +522,7 @@ public partial class MainWindow
         RenderedToggle.IsChecked = _settings.RenderMarkdownHtml;
     }
 
-    private async Task ShowSourceAsync(string path, string extension, string text, CancellationToken token)
+    private async Task ShowSourceAsync(string path, string extension, string text, CancellationToken token, bool isRendered = false)
     {
         // Keep the ordinary TextBox as the fallback for unsupported formats,
         // unavailable WebView2, or an unusually large highlighted document.
@@ -520,7 +538,9 @@ public partial class MainWindow
                 {
                     var css = BuildSourceCss();
                     var html = BuildMarkdownDocument($"<pre><code>{highlighted}</code></pre>", css, false);
-                    await ShowHtmlDocumentAsync(html, text, allowExternalImages: false, offerImages: false, token);
+                    SetRenderedPreview(isRendered);
+                    await ShowHtmlDocumentAsync(html, text, allowExternalImages: false, offerImages: false, token,
+                        fallbackIsRendered: isRendered);
                     return;
                 }
             }
@@ -534,6 +554,7 @@ public partial class MainWindow
         {
             TextPreview.Text = text;
             TextPreview.Visibility = Visibility.Visible;
+            SetRenderedPreview(isRendered);
         }
     }
 
@@ -560,7 +581,7 @@ public partial class MainWindow
             {
                 return;
             }
-            await ShowSourceAsync(path, extension, pretty ?? text, token);
+            await ShowSourceAsync(path, extension, pretty ?? text, token, isRendered: pretty is not null);
             return;
         }
 
@@ -595,7 +616,7 @@ public partial class MainWindow
                         var bodyHtml = MarkdownPreviewDecoration.Decorate(Markdown.ToHtml(text, MarkdownPipeline), token);
                         if (allowExternalImages)
                         {
-                            bodyHtml = EmbedLocalImages(bodyHtml, baseDir);
+                            bodyHtml = EmbedLocalImages(bodyHtml, baseDir, token);
                         }
                         return BuildMarkdownDocument(bodyHtml, css, allowExternalImages);
                     }, token);
@@ -624,7 +645,7 @@ public partial class MainWindow
                 {
                     try
                     {
-                        htmlSource = await Task.Run(() => EmbedLocalImages(htmlSource, baseDir), token);
+                        htmlSource = await Task.Run(() => EmbedLocalImages(htmlSource, baseDir, token), token);
                     }
                     catch (OperationCanceledException)
                     {
@@ -637,6 +658,7 @@ public partial class MainWindow
                 }
                 fullHtml = BuildHtmlPreviewDocument(htmlSource, allowExternalImages);
             }
+            SetRenderedPreview(true);
             await ShowHtmlDocumentAsync(fullHtml, text, allowExternalImages, offerImages: true, token);
         }
         catch (Exception)
@@ -649,19 +671,19 @@ public partial class MainWindow
     }
 
     private async Task ShowHtmlDocumentAsync(string fullHtml, string source, bool allowExternalImages,
-        bool offerImages, CancellationToken token)
+        bool offerImages, CancellationToken token, bool fallbackIsRendered = false)
     {
         PreviewScroll.Visibility = Visibility.Collapsed;
         HtmlPreview.Visibility = Visibility.Visible;
-        NavigatePreview(fullHtml, source, allowExternalImages);
+        NavigatePreview(fullHtml, (source, fallbackIsRendered), allowExternalImages);
         LoadImagesButton.Visibility = offerImages && !allowExternalImages ? Visibility.Visible : Visibility.Collapsed;
 
         // If the runtime never starts the exact authorized navigation,
         // avoid leaving an empty preview visible indefinitely.
         await Task.Delay(TimeSpan.FromSeconds(5), token);
-        if (!token.IsCancellationRequested && _renderedPreviewSource is not null && _previewNavigation.IsWaitingForStart)
+        if (!token.IsCancellationRequested && _renderedPreviewFallback is { } fallback && _previewNavigation.IsWaitingForStart)
         {
-            ShowRenderedNavigationError(source);
+            ShowRenderedNavigationError(fallback.Text, isRendered: fallback.IsRendered);
         }
     }
 
@@ -687,6 +709,7 @@ public partial class MainWindow
                 CsvPreview.ItemsSource = null;
                 PreviewScroll.Visibility = Visibility.Collapsed;
                 CsvPreview.Visibility = Visibility.Visible;
+                SetRenderedPreview(true);
                 return;
             }
 
@@ -703,6 +726,7 @@ public partial class MainWindow
             CsvPreview.ItemsSource = dataRows;
             PreviewScroll.Visibility = Visibility.Collapsed;
             CsvPreview.Visibility = Visibility.Visible;
+            SetRenderedPreview(true);
 
             if (totalDataRows > dataRows.Count || totalColumns > columnCount)
             {
@@ -725,6 +749,8 @@ public partial class MainWindow
         {
             if (!token.IsCancellationRequested)
             {
+                SetRenderedPreview(false);
+                HideCsvPreview();
                 TextPreview.Text = text;
                 TextPreview.Visibility = Visibility.Visible;
                 AppendPreviewStatus(Loc.F("Preview error: {0}", ex.Message));
@@ -789,11 +815,11 @@ public partial class MainWindow
                     {
                         return;
                     }
-                    var source = _renderedPreviewSource;
-                    _renderedPreviewSource = null;
-                    if (!e.IsSuccess && source is not null)
+                    var fallback = _renderedPreviewFallback;
+                    _renderedPreviewFallback = null;
+                    if (!e.IsSuccess && fallback is { } content)
                     {
-                        ShowRenderedNavigationError(source, e.WebErrorStatus.ToString());
+                        ShowRenderedNavigationError(content.Text, e.WebErrorStatus.ToString(), content.IsRendered);
                     }
                 };
                 cw2.FrameNavigationStarting += (_, e) => e.Cancel = true;
@@ -832,7 +858,7 @@ public partial class MainWindow
         HtmlPreview.Visibility = Visibility.Collapsed;
         PreviewScroll.Visibility = Visibility.Visible;
         _previewNavigation.Reset();
-        _renderedPreviewSource = null;
+        _renderedPreviewFallback = null;
         _pendingExternalImages = false;
         _allowExternalImagesOnce = false;
         // Only clear WebView2 when it was actually showing something, to avoid
@@ -850,14 +876,14 @@ public partial class MainWindow
         }
     }
 
-    private void NavigatePreview(string html, string? source, bool allowExternalImages)
+    private void NavigatePreview(string html, (string Text, bool IsRendered)? fallback, bool allowExternalImages)
     {
         var uri = _previewNavigation.Prepare(html);
         if (uri is null)
         {
             throw new InvalidOperationException("The rendered preview exceeds the navigation size limit.");
         }
-        _renderedPreviewSource = source;
+        _renderedPreviewFallback = fallback;
         _pendingExternalImages = allowExternalImages;
         try
         {
@@ -866,15 +892,18 @@ public partial class MainWindow
         catch
         {
             _previewNavigation.Reset();
-            _renderedPreviewSource = null;
+            _renderedPreviewFallback = null;
             _pendingExternalImages = false;
             _allowExternalImagesOnce = false;
             throw;
         }
     }
 
-    private void ShowRenderedNavigationError(string source, string? status = null)
+    private void ShowRenderedNavigationError(string source, string? status = null, bool isRendered = false)
     {
+        // A pretty-printed JSON document is still rendered when syntax
+        // highlighting fails and it falls back to the ordinary text control.
+        SetRenderedPreview(isRendered);
         HideHtmlPreview();
         LoadImagesButton.Visibility = Visibility.Collapsed;
         TextPreview.Text = source;
@@ -960,14 +989,17 @@ img { max-width:100%; }
     /// never gets file:// access; we read the bytes ourselves in trusted code
     /// and hand the page an already-embedded data: URI.
     /// </summary>
-    private static string EmbedLocalImages(string html, string baseDir)
+    private static string EmbedLocalImages(string html, string baseDir, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var remaining = MaxPreviewHtmlChars - PreviewWrapperAllowance - html.Length;
-        return ImgSrcRegex.Replace(html, match =>
+        if (remaining <= 64) return html;
+        var result = ImgSrcRegex.Replace(html, match =>
         {
+            token.ThrowIfCancellationRequested();
             var prefix = match.Groups[1].Value;
             var src = match.Groups[3].Success ? match.Groups[3].Value : match.Groups[4].Value;
-            var dataUri = TryLoadLocalImageAsDataUri(src, baseDir, remaining);
+            var dataUri = TryLoadLocalImageAsDataUri(src, baseDir, remaining, token);
             if (dataUri is null)
             {
                 return match.Value;
@@ -976,9 +1008,11 @@ img { max-width:100%; }
             var quote = match.Groups[3].Success ? '"' : '\'';
             return $"{prefix}{quote}{dataUri}{quote}";
         });
+        token.ThrowIfCancellationRequested();
+        return result;
     }
 
-    private static string? TryLoadLocalImageAsDataUri(string src, string baseDir, int remainingChars)
+    private static string? TryLoadLocalImageAsDataUri(string src, string baseDir, int remainingChars, CancellationToken token)
     {
         if (remainingChars <= 64 || string.IsNullOrWhiteSpace(src) ||
             src.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
@@ -1010,11 +1044,12 @@ img { max-width:100%; }
             }
 
             fullPath = Path.GetFullPath(fullPath);
-            if (!IsLocalPreviewImagePath(fullPath))
+            if (!IsLocalPreviewImagePath(fullPath, token))
             {
                 return null;
             }
             var extension = Path.GetExtension(fullPath).ToLowerInvariant();
+            token.ThrowIfCancellationRequested();
             if (!LocalImageExtensions.Contains(extension) || !File.Exists(fullPath))
             {
                 return null;
@@ -1031,15 +1066,22 @@ img { max-width:100%; }
                 ".svg" => "image/svg+xml",
                 _ => "application/octet-stream",
             };
+            token.ThrowIfCancellationRequested();
             using var stream = File.OpenRead(fullPath);
             var length = stream.Length;
             if (length > (remainingChars - 64) / 4 * 3)
             {
                 return null;
             }
+            token.ThrowIfCancellationRequested();
             var bytes = new byte[(int)length];
             stream.ReadExactly(bytes);
+            token.ThrowIfCancellationRequested();
             return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -1047,7 +1089,7 @@ img { max-width:100%; }
         }
     }
 
-    private static bool IsLocalPreviewImagePath(string path)
+    private static bool IsLocalPreviewImagePath(string path, CancellationToken token)
     {
         // Reject UNC, device names, alternate streams and mapped network
         // drives before probing the file. Reparse components can redirect an
@@ -1058,6 +1100,7 @@ img { max-width:100%; }
             return false;
         }
         var root = path[..3];
+        token.ThrowIfCancellationRequested();
         var driveType = new DriveInfo(root).DriveType;
         if (driveType is not (DriveType.Fixed or DriveType.Removable or DriveType.CDRom or DriveType.Ram))
         {
@@ -1066,6 +1109,7 @@ img { max-width:100%; }
         var current = root;
         foreach (var component in path[3..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
         {
+            token.ThrowIfCancellationRequested();
             current = Path.Combine(current, component);
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
             {

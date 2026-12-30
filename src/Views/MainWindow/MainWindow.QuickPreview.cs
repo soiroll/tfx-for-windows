@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace Tfx;
@@ -23,6 +24,16 @@ public partial class MainWindow
 
     private bool IsQuickPreviewOpen => QuickPreviewOverlay.Visibility == Visibility.Visible;
 
+    private void SetQuickPreviewScope(bool editor)
+    {
+        var active = _config.QuickPreviewScope == "active" || (_config.QuickPreviewScope == "auto" && editor);
+        var pane = BorderOf(ActivePane);
+        Grid.SetColumn(QuickPreviewOverlay, active ? Grid.GetColumn(pane) : 0);
+        Grid.SetRow(QuickPreviewOverlay, active ? Grid.GetRow(pane) : 0);
+        Grid.SetColumnSpan(QuickPreviewOverlay, active ? 1 : 3);
+        Grid.SetRowSpan(QuickPreviewOverlay, active ? 1 : 3);
+    }
+
     private bool TypeAheadIdle() =>
         _typeAheadPrefix.Length == 0 || DateTime.UtcNow - _typeAheadLastKeystroke > TypeAheadTimeout;
 
@@ -34,6 +45,7 @@ public partial class MainWindow
         }
 
         _quickPreviewPath = item.FullPath;
+        SetQuickPreviewScope(editor: false);
         QuickPreviewOverlay.Visibility = Visibility.Visible;
         ShowQuickPreview(item);
     }

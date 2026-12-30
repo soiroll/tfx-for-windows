@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Tfx;
 
@@ -16,15 +17,20 @@ public partial class MainWindow
     // or filesystem read returns, even if navigation has canceled its result.
     private readonly SemaphoreSlim _dimensionReadGate = new(1);
     private readonly Dictionary<Pane, DimensionReadSession> _dimensionReads = new();
+    private readonly HashSet<Pane> _dimensionRowSubscriptions = new();
+    private readonly HashSet<Pane> _dimensionRefreshQueued = new();
     private readonly Dictionary<ImageDimensionKey, ImageDimensions> _dimensionCache = new();
     private readonly Queue<ImageDimensionKey> _dimensionCacheOrder = new();
 
     private sealed record DimensionReadSession(
         CancellationTokenSource Cancellation, Dictionary<FileItem, ImageDimensionKey> Pending);
 
-    private bool CanReadDimensions(Pane pane) => IsPaneVisible(pane)
+    private bool CanReadDimensions(Pane pane) => !_autoRefreshDisposed && IsPaneVisible(pane)
         && _settings.ViewMode == ViewMode.Details && IsFileColumnVisible(DimensionsColumnId)
         && !IsPaneInSearchMode(pane) && !string.IsNullOrEmpty(PathOf(pane)) && !ArchivePath.Contains(PathOf(pane));
+
+    private bool SortsByDimensions(Pane pane) =>
+        _paneSorts.TryGetValue(pane, out var comparer) && comparer.SortsByDimensions;
 
     private void UpdateDimensionColumnVisibility(bool visible)
     {
@@ -49,17 +55,58 @@ public partial class MainWindow
 
     private void RefreshListingDimensions(Pane pane, bool resort = false)
     {
-        if (!CanReadDimensions(pane))
+        if (!CanReadDimensions(pane) || IsListingLoading(pane))
         {
             CancelDimensionRead(pane);
             return;
         }
 
         var grid = GridOf(pane);
-        var pending = new Dictionary<FileItem, ImageDimensionKey>();
-        foreach (var item in grid.Items.OfType<FileItem>())
+        if (_dimensionRowSubscriptions.Add(pane))
         {
-            if (item.PixelCount != item.DimensionSortPixelCount) resort = true;
+            grid.LoadingRow += DimensionRows_Changed;
+            grid.UnloadingRow += DimensionRows_Changed;
+        }
+
+        if (!SortsByDimensions(pane))
+        {
+            QueueRealizedDimensionRefresh(pane);
+            return;
+        }
+
+        // Sorting by dimensions needs a result for every candidate, even
+        // when some rows are outside the viewport.
+        RefreshDimensionRows(pane, grid.Items.OfType<FileItem>(), resort, sort: true);
+    }
+
+    private void DimensionRows_Changed(object? sender, DataGridRowEventArgs e)
+    {
+        if (sender is DataGrid grid) QueueRealizedDimensionRefresh(PaneOf(grid));
+    }
+
+    private void QueueRealizedDimensionRefresh(Pane pane)
+    {
+        if (!CanReadDimensions(pane) || IsListingLoading(pane) || SortsByDimensions(pane)
+            || !_dimensionRefreshQueued.Add(pane)) return;
+
+        // Row containers are recycled as the viewport changes. Coalesce
+        // their notifications and inspect the resulting layout, not the rows
+        // being removed or prepared inside the event.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            _dimensionRefreshQueued.Remove(pane);
+            if (CanReadDimensions(pane) && !IsListingLoading(pane) && !SortsByDimensions(pane))
+                RefreshDimensionRows(pane, RealizedDimensionRows(GridOf(pane)), resort: false, sort: false);
+        }));
+    }
+
+    private void RefreshDimensionRows(Pane pane, IEnumerable<FileItem> items, bool resort, bool sort)
+    {
+        var grid = GridOf(pane);
+        var pending = new Dictionary<FileItem, ImageDimensionKey>();
+        foreach (var item in items)
+        {
+            if (sort && item.PixelCount != item.DimensionSortPixelCount) resort = true;
             if (item.DimensionsLoaded || !ImageDimensionReader.IsCandidate(item)) continue;
             var key = ImageDimensionKey.FromItem(item);
             if (_dimensionCache.TryGetValue(key, out var cached))
@@ -94,11 +141,16 @@ public partial class MainWindow
         _dimensionReads[pane] = session;
         foreach (var item in pending.Keys) item.SetDimensionsPending(true);
 
-        // Virtualization means only the realized rows need priority at the
-        // start of the read. Keep the current display order within each group.
-        var realized = RealizedDimensionRows(grid);
-        var requests = pending.Where(pair => realized.Contains(pair.Key))
-            .Concat(pending.Where(pair => !realized.Contains(pair.Key))).ToArray();
+        KeyValuePair<FileItem, ImageDimensionKey>[] requests;
+        if (sort)
+        {
+            // During a full dimension sort, give realized rows priority.
+            var realized = RealizedDimensionRows(grid);
+            requests = pending.Where(pair => realized.Contains(pair.Key))
+                .Concat(pending.Where(pair => !realized.Contains(pair.Key))).ToArray();
+        }
+        else
+            requests = pending.ToArray();
         _ = ReadListingDimensionsAsync(pane, session, requests);
     }
 
@@ -108,7 +160,8 @@ public partial class MainWindow
         if (FindVisualChild<DataGridRowsPresenter>(grid) is not { } presenter) return realized;
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(presenter); i++)
         {
-            if (VisualTreeHelper.GetChild(presenter, i) is DataGridRow { Item: FileItem item }) realized.Add(item);
+            if (VisualTreeHelper.GetChild(presenter, i) is DataGridRow row
+                && grid.ItemContainerGenerator.ItemFromContainer(row) is FileItem item) realized.Add(item);
         }
         return realized;
     }

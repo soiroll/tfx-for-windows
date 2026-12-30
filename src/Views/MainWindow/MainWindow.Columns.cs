@@ -167,6 +167,7 @@ public partial class MainWindow
         var pane = PaneOf(grid);
         var sortByDimensions = e.Column.SortMemberPath == nameof(FileItem.PixelCount);
         if (sortByDimensions && !CanReadDimensions(pane)) return;
+        var stopDimensionSort = !sortByDimensions && SortsByDimensions(pane);
 
         var direction = e.Column.SortDirection != ListSortDirection.Ascending
             ? ListSortDirection.Ascending
@@ -183,6 +184,7 @@ public partial class MainWindow
 
         var comparer = new FileItemComparer(e.Column.SortMemberPath ?? "Name", direction);
         _paneSorts[pane] = comparer;
+        if (stopDimensionSort) CancelDimensionRead(pane);
         if (sortByDimensions)
         {
             RefreshListingDimensions(pane, resort: true);
@@ -196,6 +198,7 @@ public partial class MainWindow
         {
             view.CustomSort = comparer;
         }
+        if (stopDimensionSort) RefreshListingDimensions(pane);
     }
 
     /// <summary>
