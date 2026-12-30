@@ -96,7 +96,7 @@ windowsAcl = true
 showDetails = false
 
 [preview]
-fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
+fields = ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "encoding", "newline"]
 hideMetadataWhenRendered = false
 
 [shortcuts]
@@ -477,9 +477,9 @@ Space opens an eligible UTF-8 text file (at most 1 MiB) in the in-pane editor's 
 
 `quickPreviewScope` controls the Space preview and editor area: `"active"` covers the active pane, `"all"` covers all file panes, and the default `"auto"` uses the active pane for the editor and all panes for read-only previews.
 
-The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `encoding`, and `newline`. The Permission and Mode columns show symbolic access and its summary separately. The preview `access` field combines them, for example `rwx Mod`. The legacy `attributes` field is accepted for compatibility and is no longer displayed. The existing column visibility and order settings carry over to the renamed columns.
+The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `dimensions`, `location`, `created`, `modified`, `access`, `owner`, `encoding`, and `newline`. The Permission and Mode columns show symbolic access and its summary separately. The preview `access` field combines them, for example `rwx Mod`. The legacy `attributes` field is accepted for compatibility and is no longer displayed. The existing column visibility and order settings carry over to the renamed columns.
 
-The `dimensions` field shows the original image width and height. When `size` is included without `dimensions`, dimensions follow it automatically.
+The `dimensions` field shows the original image width and height at its specified position and is hidden when image dimensions are unavailable. Add `dimensions` to the `fields` array in existing configuration files if you want to retain the dimensions display.
 
 Set `hideMetadataWhenRendered = true` to hide the file information during rendered Markdown, HTML, CSV, TSV and JSON previews, giving the content more vertical space. Status messages and warnings remain visible. The metadata returns when switching to source view or when rendering fails. The default is `false`.
 

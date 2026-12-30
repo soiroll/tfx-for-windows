@@ -243,10 +243,7 @@ public sealed class AppConfig
                     if (TryParseStringArray(value, out var fields)
                         && fields.All(field => field.Equals("attributes", StringComparison.OrdinalIgnoreCase) || DefaultPreviewFields.Contains(field, StringComparer.OrdinalIgnoreCase)))
                     {
-                        var normalized = fields.Select(field => field.ToLowerInvariant()).Distinct().ToList();
-                        if (normalized.Contains("size") && !normalized.Contains("dimensions"))
-                            normalized.Insert(normalized.IndexOf("size") + 1, "dimensions");
-                        config.PreviewFields = normalized;
+                        config.PreviewFields = fields.Select(field => field.ToLowerInvariant()).Distinct().ToList();
                     }
                     else config.AddError($"Invalid preview.fields: {value}");
                     break;
@@ -928,7 +925,7 @@ public sealed class AppConfig
         showDetails = false
 
         [preview]
-        fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
+        fields = ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "encoding", "newline"]
         hideMetadataWhenRendered = false
         quickPreviewScope = "auto"
 

@@ -96,7 +96,7 @@ windowsAcl = true
 showDetails = false
 
 [preview]
-fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
+fields = ["name", "kind", "size", "dimensions", "location", "created", "modified", "access", "owner", "encoding", "newline"]
 hideMetadataWhenRendered = false
 
 [shortcuts]
@@ -498,10 +498,12 @@ JSON の整形に成功した場合、構文の色付けだけが失敗しても
 | フィールド | 表示内容 |
 | --- | --- |
 | `name`, `kind`, `size`, `location` | ファイル名、種類、サイズ、場所 |
-| `dimensions` | 画像の元の幅と高さ。`size` を指定すると寸法も表示します。 |
+| `dimensions` | 画像の元の幅と高さ。画像寸法を取得できない場合は非表示になります。 |
 | `created`, `modified` | 作成日時、更新日時（分単位） |
 | `access`, `owner` | アクセス権、所有者 |
 | `encoding`, `newline` | 検出されたテキストのエンコード、改行コード |
+
+既存の設定ファイルで寸法表示を維持する場合は、`fields` 配列の任意の位置に `dimensions` を追加してください。
 
 権限列とモード列には記号と要約を分けて表示します。プレビューの `access` は `rwx Mod` のように結合します。従来の `attributes` 設定は互換性のため受け付けます。列の表示状態と順序は名称変更後も引き継ぎます。
 
