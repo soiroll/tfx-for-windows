@@ -55,6 +55,7 @@ Not applied live:
 - `[fileHistory]`
 - `[vim]`
 - `[preview]`
+- `[permissions]`
 
 The loader intentionally accepts a small TOML subset:
 
@@ -89,6 +90,10 @@ maxEntries = 100
 
 [vim]
 enabled = true
+
+[permissions]
+windowsAcl = true
+showDetails = false
 
 [preview]
 fields = ["name", "kind", "size", "location", "created", "modified", "access", "owner", "encoding", "newline"]
@@ -463,13 +468,21 @@ If two actions resolve to the same shortcut, the later conflicting override is i
 
 Enable Vim file-list bindings with `enabled = true`. Configured shortcuts, native input fields and terminal input retain priority. File-list keys include `hjkl`, `gg`, `G`, `yy`, `x`, `p`, `dd`, `r`, `o`, `u`, `Ctrl+r`, `gt`, `gT`, and `/`.
 
-Space opens an eligible UTF-8 text file (at most 1 MiB) in the in-pane editor's Normal mode. Use `i`, `a` or `o` for Insert mode, Escape to return to Normal mode, and Escape in Normal mode to close the editor. Supported commands include `hjkl`, `w`, `b`, `gg`, `G`, `dd`, `yy`, `p`, `v`, `V`, `/`, `n`, `N`, `u`, `Ctrl+r`, `:w`, `:wq`, `:q`, and `:q!`. The editor preserves UTF-8 BOM and uniform LF/CRLF line endings, rejects conflicting external changes, and prompts before discarding unsaved edits. Other items use the read-only quick preview.
+Space opens an eligible UTF-8 text file (at most 1 MiB) in the in-pane editor's Normal mode. Use `i`, `a` or `o` for Insert mode, Escape to return to Normal mode, and Escape in Normal mode to close the editor. Supported commands include `hjkl`, `w`, `b`, `gg`, `G`, `dd`, `yy`, `p`, `v`, `V`, `/`, `n`, `N`, `u`, `Ctrl+r`, `:w`, `:wq`, `:q`, and `:q!`. The editor preserves UTF-8 BOM and uniform LF/CRLF line endings, rejects conflicting external changes, and prompts before discarding unsaved edits. Normal mode uses a block-style cursor to make the current character and the location after `/` search visible. Other items use the read-only quick preview.
 
 ### `[preview]`
 
-The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `encoding`, and `newline`. The Permission column and the `access` field show ACL-based access for the current Windows process token or actual POSIX mode for WSL paths. Windows preview access combines the existing attribute column text and the Permission column summary, for example `-rw-rw- Full`. The attribute text is derived from Windows file attributes and is not a POSIX mode or an ACL access check. The permission summary is based on the current process token and does not list all ACL rights. These results do not guarantee that a later operation will succeed. The legacy `attributes` field is accepted but no longer displayed. WSL continues to show the POSIX symbolic mode and octal value, such as `rw-r--r-- 644`. WSL mode retrieval invokes the selected trusted distribution's `/usr/bin/stat` as its default user, with no shell expansion and bounded execution time. Remote Windows shares and unavailable values appear as `—`.
+The `fields` array controls the order and visibility of file information pinned below the preview. Use `fields = []` to hide the metadata. Supported values are `name`, `kind`, `size`, `location`, `created`, `modified`, `access`, `owner`, `encoding`, and `newline`. The Permission and Mode columns show symbolic access and its summary separately. The preview `access` field combines them, for example `rwx Mod`. The legacy `attributes` field is accepted for compatibility and is no longer displayed. The existing column visibility and order settings carry over to the renamed columns.
 
 The `dimensions` field shows the original image width and height. When `size` is included without `dimensions`, dimensions follow it automatically.
+
+### `[permissions]`
+
+`windowsAcl = true` enables ACL evaluation for the current Windows process token. Windows uses `Full` for full control, `Mod` for standard Modify rights, and `R`, `W`, `X` or combinations for other basic rights. No access is `None`; special rights without basic access are `Other`. `showDetails = false` controls optional detailed rights in the preview, such as `Delete` and `Change ACL`. Toggling details has little effect on evaluation cost because the rights come from the same access mask. With ACL evaluation disabled or unavailable (including Windows remote shares), Windows permission and mode show `—`. These summaries do not guarantee the success of later operations.
+
+WSL displays POSIX symbolic access, including setuid, setgid and sticky bits, and the octal mode (for example `rwsr-xr-x 4755`). The Windows ACL setting has no effect on WSL. WSL mode retrieval invokes the selected trusted distribution's `/usr/bin/stat` as its default user, without shell expansion and with bounded execution time.
+
+The file list identifies symbolic links as `S-link`, junctions separately, and hidden items using the existing hidden-item filter. The optional Dimensions column reads image dimensions in the background only when visible in a regular folder listing. It sorts by width × height after dimension reads finish, keeping the previous order while reads are pending. Unavailable values remain at the end. Recursive search results do not trigger dimension reads. Reparse points, offline files and unsupported images have no listing dimensions. While reads are pending, the list shows `…`; unavailable values show `—`. Hiding Dimensions cancels pending reads and resets an active dimension sort to name order.
 
 ### `[terminal]`
 
