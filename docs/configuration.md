@@ -294,7 +294,9 @@ rightActiveTab = 0
 
 `folderTree` controls the left sidebar (pinned folders + folder tree) at startup with the same `"show"` / `"hide"` / `"restore"` values.
 
-Tab layout is session-local by default: tfx normally starts with one tab per visible pane using the restored pane paths. If you specify folder lists in `config.toml`, those lists are used as startup tabs.
+Each visible file pane restores its previously open folders, tab order and selected tab from `settings.json`. Back/Forward history and selected files are session-local. Explicit folder lists in `config.toml` override the restored tabs for the corresponding pane. A command-line folder or meaningful working directory overrides both for the left pane.
+
+Unavailable folders are skipped. If the selected tab is unavailable, the nearest surviving tab in the original order is selected (the earlier tab on a tie). When none survive, the pane uses its saved path if available, or its usual fallback folder.
 
 `leftFolder` / `rightFolder` open a single startup tab:
 
@@ -305,7 +307,7 @@ leftFolder = "~/source"
 rightFolder = "~/Downloads"
 ```
 
-`leftFolders` / `rightFolders` open multiple startup tabs. Invalid or missing folders are skipped. `leftActiveTab` and `rightActiveTab` are zero-based indexes; omitted or out-of-range values fall back to the first valid tab.
+`leftFolders` / `rightFolders` open multiple startup tabs. Invalid or missing folders are skipped. `leftActiveTab` and `rightActiveTab` are zero-based indexes in the specified lists. An omitted index defaults to zero, and an out-of-range index is clamped to the list bounds. Unavailable selected tabs follow the same nearest-tab rule.
 
 ```toml
 [startup]

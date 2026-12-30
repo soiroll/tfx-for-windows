@@ -141,7 +141,7 @@ tfx [options] [folder]
 
 `--help` と `--version` は起動元のターミナルに出力し、ターミナルが無い場合はメッセージボックスに表示します。リダイレクトやパイプでも受け取れます（`tfx --version > file`、`tfx --version | Out-String`）。tfx は GUI アプリなのでシェルは終了を待たず、PowerShell の `$v = tfx --version` のような単純な代入では何も取得できません。スクリプトでは `tfx --version | Out-String` または `cmd /c tfx --version` を使ってください。
 
-タブ構成は既定ではセッション内だけの状態です。次回起動時は、復元されたペインパスから各ペイン 1 タブで始まります。`config.toml` の `[startup] leftFolders` / `rightFolders` を指定した場合だけ、その一覧を起動時タブとして反映します。
+次回起動時は、各ファイルペインのフォルダー、タブの順序、選択中のタブを復元します。利用できないフォルダーは除外し、有効なタブが残らないペインは既定のフォルダーを開きます。`config.toml` の `[startup] leftFolders` / `rightFolders` の明示指定は対応するペインの保存済みタブより優先されます。左ペインではコマンドラインのフォルダー指定や有効な起動時カレントディレクトリがさらに優先されます。
 
 例 — 分割・プレビュー非表示・ターミナル表示で `~/Downloads` を左ペインに:
 

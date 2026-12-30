@@ -31,12 +31,15 @@ public sealed class AppSettings
     public double PreviewWidth { get; set; } = 320;
     public double LeftPaneRatio { get; set; } = 0.5;
     public double TopPaneRatio { get; set; } = 0.5;
-    // Legacy per-pane tab fields. They are retained for JSON compatibility but
-    // ignored by the app; tab layout is session-local and is not restored.
+    // Tab order and active index for each pane, restored on the next launch.
     public List<string> LeftTabs { get; set; } = [];
     public List<string> RightTabs { get; set; } = [];
+    public List<string> BottomLeftTabs { get; set; } = [];
+    public List<string> BottomRightTabs { get; set; } = [];
     public int LeftActiveTab { get; set; }
     public int RightActiveTab { get; set; }
+    public int BottomLeftActiveTab { get; set; }
+    public int BottomRightActiveTab { get; set; }
     public List<string> PinnedFolders { get; set; } = [];
     // Sidebar sections collapse by clicking their PINNED / DISKS headers.
     public bool PinnedCollapsed { get; set; }

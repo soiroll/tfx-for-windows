@@ -324,7 +324,7 @@ dotnet run -- "C:\path\to\folder"
 
 The initial folder for the left pane is resolved in this order: (1) the first command-line argument if it is a valid directory, (2) the current working directory at startup when it is meaningful (not the executable's own folder, `System32`, or `Windows`), so launching `Tfx.exe` from a terminal opens the terminal's current folder, and (3) the previously saved path. If none apply, the user profile folder is used.
 
-Tab layout is session-local by default. On the next launch, tfx starts with one tab per visible pane using the restored pane paths; previously open tab lists are not restored. When `[startup] leftFolders` / `rightFolders` are set in `config.toml`, those configured lists are used as startup tabs instead.
+On the next launch, tfx restores the open folders, tab order and selected tab of each visible file pane. Unavailable folders are skipped, and a pane with no available tabs opens its fallback folder. Explicit `[startup] leftFolders` / `rightFolders` in `config.toml` override the saved tabs of the corresponding panes. A command-line folder or meaningful working directory takes precedence for the left pane.
 
 Publish a self-contained single-file Windows executable:
 

@@ -8,6 +8,7 @@
 - Active sort headers display their direction, Ctrl-click deselects individual items, and file dates use minute precision. The Permission column displays Windows ACL-based access or actual POSIX permission modes for WSL files.
 - Preview metadata is pinned below source and rendered content, with configurable field order and visibility. Added Markdown callouts, GitHub-style local code highlighting, and name-sorted folder previews.
 - Added Vim file-list bindings and an in-pane editor for eligible UTF-8 files up to 1 MiB. Enter retains the existing OS open action.
+- Each visible file pane restores its open tab folders, order and selected tab on the next launch. Unavailable folders are skipped, and explicit startup folders retain precedence.
 
 ### Performance and responsiveness
 

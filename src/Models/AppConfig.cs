@@ -967,7 +967,7 @@ public sealed class AppConfig
         # preview = "restore"
         # terminal = "restore"   # show / hide / restore (built-in terminal pane)
         # folderTree = "restore" # show / hide / restore (left sidebar / folder tree)
-        # leftFolders = ["~/source", "~/Downloads"]  # startup tabs; session tabs are not restored
+        # leftFolders = ["~/source", "~/Downloads"]  # override the saved startup tabs
         # leftActiveTab = 0
         # rightFolder = "~/Downloads"
         # rightFolders = ["~/Downloads", "~/Documents"]

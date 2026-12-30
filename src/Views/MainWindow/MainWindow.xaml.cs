@@ -98,9 +98,7 @@ public partial class MainWindow : Window
 
         _suspendSettingsSave = true;
         var initial = ResolveInitialPath(out var explicitLeftStart);
-        CommitNavigation(LeftGrid, initial);
-        CommitNavigation(RightGrid, ResolveInitialRightPath());
-        InitializeTabs(explicitLeftStart);
+        InitializeTabs(initial, explicitLeftStart);
         ApplyLayoutSettings();
         // Always land on the left pane at startup so the user opens onto
         // the left listing with the ".." row preselected (set by Navigate
@@ -167,8 +165,7 @@ public partial class MainWindow : Window
     /// is set when the folder came from an explicit source — a command-line path
     /// argument or a meaningful current working directory (e.g. launching
     /// <c>Tfx.exe</c> from a terminal) — as opposed to falling back to the saved
-    /// session path. Tab layout is session-local, so callers keep this mostly
-    /// for startup-path precedence and compatibility with older call sites.
+    /// session path. Explicit starts take precedence over restored tabs.
     /// </summary>
     private string ResolveInitialPath(out bool explicitStart)
     {
@@ -231,20 +228,6 @@ public partial class MainWindow : Window
             // fall through
         }
         return false;
-    }
-
-    private string ResolveInitialRightPath()
-    {
-        if (_config.Startup.Layout == "split")
-        {
-            var configured = _config.Startup.RightFolders.FirstOrDefault(IsPathRestorable);
-            if (!string.IsNullOrWhiteSpace(configured))
-            {
-                return configured;
-            }
-        }
-
-        return _settings.RightPath;
     }
 
     private static bool TryGetMeaningfulWorkingDirectory(out string path)
@@ -691,14 +674,8 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
 
-    private static bool IsPathRestorable(string path)
-    {
-        if (ArchivePath.TryParse(path, out var archive, out _))
-        {
-            return File.Exists(archive);
-        }
-        return Directory.Exists(path);
-    }
+    private static bool IsPathRestorable(string path) =>
+        !string.IsNullOrWhiteSpace(path) && NavigationPath.Exists(path, CancellationToken.None);
 
     private DispatcherTimer? _saveSettingsTimer;
     private static readonly TimeSpan SaveSettingsDebounce = TimeSpan.FromMilliseconds(500);
@@ -742,10 +719,14 @@ public partial class MainWindow : Window
         _settings.RightPath = _rightPath;
         _settings.BottomLeftPath = _bottomLeftPath;
         _settings.BottomRightPath = _bottomRightPath;
-        _settings.LeftTabs = [];
-        _settings.RightTabs = [];
-        _settings.LeftActiveTab = 0;
-        _settings.RightActiveTab = 0;
+        _settings.LeftTabs = TabsOf(Pane.Left).Select(tab => tab.Path).ToList();
+        _settings.RightTabs = TabsOf(Pane.Right).Select(tab => tab.Path).ToList();
+        _settings.BottomLeftTabs = TabsOf(Pane.BottomLeft).Select(tab => tab.Path).ToList();
+        _settings.BottomRightTabs = TabsOf(Pane.BottomRight).Select(tab => tab.Path).ToList();
+        _settings.LeftActiveTab = ActiveTabIndexOf(Pane.Left);
+        _settings.RightActiveTab = ActiveTabIndexOf(Pane.Right);
+        _settings.BottomLeftActiveTab = ActiveTabIndexOf(Pane.BottomLeft);
+        _settings.BottomRightActiveTab = ActiveTabIndexOf(Pane.BottomRight);
         _settings.ActivePane = ActivePane.ToString();
         var showPreview = PreviewColumn.Width.Value > 0;
         var showSplit = IsPaneVisible(Pane.Right);

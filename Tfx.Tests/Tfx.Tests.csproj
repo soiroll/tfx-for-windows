@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Tfx.Core\Tfx.Core.csproj" />
+    <Compile Include="..\src\Models\AppSettings.cs" Link="AppSettings.cs" />
     <Compile Include="..\src\Services\FilePermissionInfo.cs" Link="FilePermissionInfo.cs" />
     <Compile Include="..\src\Services\WindowsAccessFormatter.cs" Link="WindowsAccessFormatter.cs" />
     <Compile Include="..\src\Services\PosixModeFormatter.cs" Link="PosixModeFormatter.cs" />

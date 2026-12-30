@@ -49,7 +49,7 @@ Upstream: §1.9 (Live Refresh and Reload) — `FileSystemWatcher` instead of `Di
 
 - **Auto-refresh**: each pane subscribes to a `FileSystemWatcher` on its current folder with debounce, plus a periodic fallback poll for missed events. Refresh skips while renaming, dragging, rubber-band selecting, the context menu is open, or the current path is inside a zip. Reloads use a diff (add / remove / move) against the existing list so scroll position and selection survive.
 - **Context menu**: "Open with..." invokes the standard Windows dialog via P/Invoked `SHOpenWithDialog`. Item order rearranged to follow Windows 11 conventions (open / locate / pin → clipboard + copy path → archive → current-folder actions → destructive operations at the bottom).
-- **Initial folder resolution**: command-line argument → meaningful current working directory (skipped when the CWD equals the executable's own directory, `System32`, or `Windows`) → saved path → user profile. Launching `Tfx.exe` from a terminal opens the terminal's current folder. Tab layout is session-local: startup creates one tab per visible pane from the resolved / restored pane paths rather than restoring the previous tab list.
+- **Initial folder resolution**: command-line argument → meaningful current working directory (skipped when the CWD equals the executable's own directory, `System32`, or `Windows`) → configured startup folders → restored tabs → saved path → user profile. Launching `Tfx.exe` from a terminal opens the terminal's current folder. Each visible pane restores its tab paths, order and selected tab unless overridden by an explicit startup folder list.
 - **Browse inside `.zip`**: virtual path scheme `<zip>::<inner>` makes zips navigable like folders. Subfolders inside the archive are navigable, files extract on demand to `%TEMP%\tfx\archive-<id>\…` when opened or dragged out, and the breadcrumb bar shows each zip level as a clickable segment. The temp folder is removed on close. Zip-internal editing (rename, delete, paste, new file/folder) is structurally disabled when inside an archive.
 
 ### 1.3 0.3.2 — Responsiveness Pass
@@ -225,7 +225,7 @@ Done when:
 
 #### 2.7 Pane Tabs
 
-Status: **Done in 0.6.4.** Per-pane tabs implemented in `src/Models/PaneTab.cs` + `src/Views/MainWindow/MainWindow.Tabs.cs`: each tab owns its path, back/forward history, and remembered selection (fixing the former global shared-history bug). Tab strip shows when a pane has 2+ tabs; `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+[` / `Ctrl+Shift+]` plus context-menu "New Tab" / "Open in New Tab". Tab layout is session-local and is not restored on the next launch; startup creates one tab per visible pane from the restored pane paths unless `[startup] leftFolders` / `rightFolders` explicitly define startup tabs. Closing the right pane's last tab collapses to single-pane; the left pane always keeps one tab. Move this section under §1 with a version tag at the next consolidation pass.
+Status: **Done in 0.6.4.** Per-pane tabs implemented in `src/Models/PaneTab.cs` + `src/Views/MainWindow/MainWindow.Tabs.cs`: each tab owns its path, back/forward history, and remembered selection (fixing the former global shared-history bug). Tab strip shows when a pane has 2+ tabs; `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+[` / `Ctrl+Shift+]` plus context-menu "New Tab" / "Open in New Tab". The current implementation persists each pane's tab paths, order and selected index across launches. Explicit startup folders override the corresponding pane's saved tabs. Closing the right pane's last tab collapses to single-pane; the left pane always keeps one tab. Move this section under §1 with a version tag at the next consolidation pass.
 
 Upstream: §2.3 (Pane Tabs).
 
@@ -235,12 +235,12 @@ Tasks:
 
 - Per-pane tab container owning multiple navigation states (path + history + selection memo) and tracking the active one.
 - `TabControl`-style header with click to switch, `Ctrl+W` close, `Ctrl+T` new tab at active folder, `Ctrl+Shift+[ / ]` cycle.
-- Keep tab layout session-local; do not restore tab lists on the next launch. Honor explicit startup tab lists from `config.toml`.
+- Persist tab paths, order and selected index for all four panes, with unavailable paths skipped. Honor explicit startup tab lists from `config.toml`.
 - Folder tree, preview, and search controls follow the active tab.
 
 Done when:
 
-- Each pane can hold multiple tabs during the current session without changing the next launch's tab layout.
+- Each visible pane restores its previous tabs and selected index on the next launch, subject to startup overrides and path availability.
 - Closing the last tab in a pane is deterministic (decide between "hide pane" and "empty-tab placeholder" during design).
 - Keyboard shortcuts work for new / close / next / previous tab.
 

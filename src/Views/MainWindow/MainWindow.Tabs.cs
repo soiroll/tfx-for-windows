@@ -50,78 +50,42 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Seed startup tabs. Tab layout is not restored from the previous session,
-    /// but explicit [startup] folder lists in config.toml are honored.
+    /// Seed startup tabs from the previous session, with explicit startup
+    /// folders taking precedence for their pane.
     /// </summary>
-    private void InitializeTabs(bool explicitLeftStart = false)
+    private void InitializeTabs(string initialLeftPath, bool explicitLeftStart)
     {
-        if (!explicitLeftStart && _config.Startup.LeftFolders.Count > 0)
+        if (explicitLeftStart)
         {
-            SeedPaneTabs(Pane.Left, _config.Startup.LeftFolders, _config.Startup.LeftActiveTab ?? 0, _leftPath);
+            SeedPaneTabs(Pane.Left, null, 0, initialLeftPath);
+        }
+        else if (_config.Startup.LeftFolders.Count > 0)
+        {
+            SeedPaneTabs(Pane.Left, _config.Startup.LeftFolders, _config.Startup.LeftActiveTab ?? 0, initialLeftPath);
         }
         else
         {
-            SeedPaneTabs(Pane.Left, _leftPath);
+            SeedPaneTabs(Pane.Left, _settings.LeftTabs, _settings.LeftActiveTab, initialLeftPath);
         }
 
         if (_config.Startup.RightFolders.Count > 0)
         {
-            SeedPaneTabs(Pane.Right, _config.Startup.RightFolders, _config.Startup.RightActiveTab ?? 0, _rightPath);
+            SeedPaneTabs(Pane.Right, _config.Startup.RightFolders, _config.Startup.RightActiveTab ?? 0, _settings.RightPath);
         }
         else
         {
-            SeedPaneTabs(Pane.Right, _rightPath);
+            SeedPaneTabs(Pane.Right, _settings.RightTabs, _settings.RightActiveTab, _settings.RightPath);
         }
     }
 
-    private void SeedPaneTabs(Pane pane, string fallbackPath)
+    private void SeedPaneTabs(Pane pane, IReadOnlyList<string>? paths, int activeIndex, string fallbackPath)
     {
+        var restored = PaneTabRestore.Resolve(paths, activeIndex, fallbackPath, IsPathRestorable);
         var tabs = TabsOf(pane);
-        var existing = ActiveTab(pane);
         tabs.Clear();
-        tabs.Add(string.Equals(existing.Path, fallbackPath, StringComparison.OrdinalIgnoreCase)
-            ? existing : new PaneTab(fallbackPath));
-        SetActiveTabIndex(pane, 0);
-        RebuildTabStrip(pane);
-    }
-
-    private void SeedPaneTabs(Pane pane, IReadOnlyCollection<string> configuredPaths, int activeIndex, string fallbackPath)
-    {
-        var tabs = TabsOf(pane);
-        var existing = ActiveTab(pane);
-        tabs.Clear();
-
-        foreach (var path in configuredPaths)
-        {
-            if (IsPathRestorable(path))
-            {
-                tabs.Add(new PaneTab(path));
-            }
-        }
-
-        if (tabs.Count == 0)
-        {
-            tabs.Add(new PaneTab(fallbackPath));
-        }
-
-        SetActiveTabIndex(pane, Math.Clamp(activeIndex, 0, tabs.Count - 1));
-        var active = tabs[ActiveTabIndexOf(pane)];
-        var previousPath = PathOf(pane);
-        if (string.Equals(previousPath, active.Path, StringComparison.OrdinalIgnoreCase))
-        {
-            tabs[ActiveTabIndexOf(pane)] = existing;
-            active = existing;
-        }
-        InvalidateNavigation(pane);
-        SetPathOf(pane, active.Path);
-
-        if (!string.Equals(previousPath, active.Path, StringComparison.OrdinalIgnoreCase))
-        {
-            ClearListing(pane);
-            Reload(GridOf(pane), active.SelectedName ?? "..");
-        }
-
-        RebuildTabStrip(pane);
+        tabs.AddRange(restored.Paths.Select(path => new PaneTab(path)));
+        SetActiveTabIndex(pane, restored.ActiveIndex);
+        CommitNavigation(GridOf(pane), tabs[restored.ActiveIndex].Path);
     }
 
     private void NewTabClick(object sender, System.Windows.RoutedEventArgs e) => NewTabInActivePane();
@@ -157,6 +121,7 @@ public partial class MainWindow
             FinishNavigationValidation(pane, generation);
         }
         if (staged is null || !IsCurrent() || !IsCurrentListing(staged)) return;
+        if (!TryCloseEditorForPane(pane) || !IsCurrent() || !IsCurrentListing(staged)) return;
 
         RememberActiveTabSelection(pane);
         var tabs = TabsOf(pane);
@@ -204,10 +169,16 @@ public partial class MainWindow
             var newActive = activeIndex > index ? activeIndex - 1 : activeIndex;
             SetActiveTabIndex(pane, newActive);
             RebuildTabStrip(pane);
+            SaveSettings();
             return;
         }
         // An explicit close must still succeed when the replacement folder is
         // unavailable. Clear the outgoing rows and load the replacement tab.
+        var closing = tabs[index];
+        var generation = _navigationGenerations.GetValueOrDefault(pane);
+        if (!TryCloseEditorForPane(pane) || !IsPaneVisible(pane) || tabs.Count <= 1 ||
+            !IsCurrentNavigation(pane, generation) || !ReferenceEquals(closing, ActiveTab(pane))) return;
+        index = ActiveTabIndexOf(pane);
         tabs.RemoveAt(index);
         CommitTabActivation(pane, Math.Min(index, tabs.Count - 1));
     }
@@ -264,6 +235,7 @@ public partial class MainWindow
             FinishNavigationValidation(pane, generation);
         }
         if (staged is null || !IsCurrent() || !IsCurrentListing(staged)) return;
+        if (!TryCloseEditorForPane(pane) || !IsCurrent() || !IsCurrentListing(staged)) return;
 
         RememberActiveTabSelection(pane);
         CommitTabActivation(pane, tabs.IndexOf(target), staged);

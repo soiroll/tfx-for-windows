@@ -253,14 +253,31 @@ public partial class MainWindow
         RefreshGitStatusForPane(pane);
     }
 
-    private void CreatePane(Pane pane, Pane source, string? restoredPath = null)
+    private void CreatePane(Pane pane, Pane source, bool restoreTabs = false)
     {
         BorderOf(pane).Visibility = Visibility.Visible;
-        CommitNavigation(GridOf(pane), restoredPath ?? PathOf(source));
+        if (restoreTabs)
+        {
+            var (paths, activeIndex, savedPath) = pane == Pane.BottomLeft
+                ? (_settings.BottomLeftTabs, _settings.BottomLeftActiveTab, _settings.BottomLeftPath)
+                : (_settings.BottomRightTabs, _settings.BottomRightActiveTab, _settings.BottomRightPath);
+            var fallbackPath = IsPathRestorable(savedPath) ? savedPath : PathOf(source);
+            SeedPaneTabs(pane, paths, activeIndex, fallbackPath);
+        }
+        else
+        {
+            CommitNavigation(GridOf(pane), PathOf(source));
+        }
     }
 
     private void SetSplitVisible(bool visible)
     {
+        if (!visible && _editorSession is not null &&
+            (_editorPane is Pane.Right or Pane.BottomRight) && !TryCloseEditor())
+        {
+            SplitButton.IsChecked = IsPaneVisible(Pane.Right);
+            return;
+        }
         if (visible)
         {
             LeftPaneColumn.MinWidth = RightPaneColumn.MinWidth = 80;
@@ -285,6 +302,12 @@ public partial class MainWindow
 
     private void SetHorizontalSplitVisible(bool visible, bool restorePaths = false)
     {
+        if (!visible && _editorSession is not null &&
+            (_editorPane is Pane.BottomLeft or Pane.BottomRight) && !TryCloseEditor())
+        {
+            HorizontalSplitButton.IsChecked = IsPaneVisible(Pane.BottomLeft);
+            return;
+        }
         if (visible)
         {
             TopPaneRow.MinHeight = BottomPaneRow.MinHeight = 70;
@@ -292,11 +315,9 @@ public partial class MainWindow
             TopPaneRow.Height = new GridLength(ratio, GridUnitType.Star);
             BottomPaneRow.Height = new GridLength(1 - ratio, GridUnitType.Star);
             if (!IsPaneVisible(Pane.BottomLeft))
-                CreatePane(Pane.BottomLeft, Pane.Left,
-                    restorePaths && IsPathRestorable(_settings.BottomLeftPath) ? _settings.BottomLeftPath : null);
+                CreatePane(Pane.BottomLeft, Pane.Left, restoreTabs: restorePaths);
             if (IsPaneVisible(Pane.Right) && !IsPaneVisible(Pane.BottomRight))
-                CreatePane(Pane.BottomRight, Pane.Right,
-                    restorePaths && IsPathRestorable(_settings.BottomRightPath) ? _settings.BottomRightPath : null);
+                CreatePane(Pane.BottomRight, Pane.Right, restoreTabs: restorePaths);
         }
         else
         {
@@ -411,6 +432,9 @@ public partial class MainWindow
         }
         if (!IsCurrent() || staged[0] is not { } leftListing || staged[1] is not { } rightListing)
             return;
+        if (!IsCurrentListing(leftListing) || !IsCurrentListing(rightListing) ||
+            !TryCloseEditorForPane(left) || !TryCloseEditorForPane(right) || !IsCurrent() ||
+            !IsCurrentListing(leftListing) || !IsCurrentListing(rightListing)) return;
 
         CommitNavigation(GridOf(left), oldRightPath, staged: leftListing);
         CommitNavigation(GridOf(right), oldLeftPath, staged: rightListing);
