@@ -65,6 +65,6 @@ public partial class MainWindow
         }
 
         Navigate(grid, expanded, true);
-        grid.Focus();
+        if (!TryFocusEditor(PaneOf(grid))) grid.Focus();
     }
 }

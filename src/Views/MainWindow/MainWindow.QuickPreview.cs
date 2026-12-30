@@ -74,6 +74,7 @@ public partial class MainWindow
     /// </summary>
     private bool HandleQuickPreviewKey(KeyEventArgs e, bool inTextBox)
     {
+        if (_editorSession is not null) return false;
         // The panel's own text box is a TextBox, but it must not block the
         // panel's keys (it only exists so text can be selected and copied).
         var inPanelText = IsQuickPreviewOpen && IsFocusInQuickPreviewText();

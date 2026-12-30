@@ -20,7 +20,7 @@ public partial class MainWindow
 
     private void Window_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
-        if (_editorSession is not null)
+        if (_editorSession is not null && QuickPreviewOverlay.IsKeyboardFocusWithin)
         {
             // Text composition (including IME input) is permitted only in the
             // editor's insert mode or its command/search prompt.

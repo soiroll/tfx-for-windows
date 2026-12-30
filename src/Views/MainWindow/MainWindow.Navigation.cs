@@ -200,8 +200,7 @@ public partial class MainWindow
         // A terminal instance request or an already pending navigation can
         // finish after the editor has opened. Keep the edit pinned until the
         // user has decided how to close it, before changing navigation history.
-        if (pane == ActivePane && _editorSession is not null &&
-            (!TryCloseEditor() || !IsCurrent() || !IsCurrentListing(staged)))
+        if (!TryCloseEditorForPane(pane) || !IsCurrent() || !IsCurrentListing(staged))
         {
             return false;
         }
@@ -545,7 +544,7 @@ public partial class MainWindow
     /// </summary>
     private void BeginRenameNewItem(DataGrid grid, FileItem item, int attempt)
     {
-        if (!grid.Items.Contains(item)) return;
+        if (!grid.Items.Contains(item) || EditorOwnsPane(PaneOf(grid))) return;
         var nameColumn = NameColumnOf(PaneOf(grid));
 
         grid.IsReadOnly = false;
@@ -585,6 +584,7 @@ public partial class MainWindow
 
     private void FocusSelectedListingItem(DataGrid grid, ListBox iconView, FileItem item)
     {
+        if (EditorOwnsPane(PaneOf(grid))) return;
         var listing = _settings.ViewMode == ViewMode.Icons ? (Control)iconView : grid;
         listing.Focus();
 
@@ -609,7 +609,7 @@ public partial class MainWindow
 
     private void FocusSelectedListingItemNow(DataGrid grid, ListBox iconView, FileItem item)
     {
-        if (grid != _activeGrid)
+        if (grid != _activeGrid || EditorOwnsPane(PaneOf(grid)))
         {
             return;
         }
@@ -672,6 +672,7 @@ public partial class MainWindow
 
     private void FocusActiveListing()
     {
+        if (TryFocusEditor(ActivePane)) return;
         var iconView = IconViewOf(ActivePane);
         var selected = _settings.ViewMode == ViewMode.Icons
             ? iconView.SelectedItem as FileItem

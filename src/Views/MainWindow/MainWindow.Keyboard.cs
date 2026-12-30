@@ -107,8 +107,8 @@ public partial class MainWindow
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
-        // The inline editor owns text input and navigation until it closes.
-        if (_editorSession is not null) return;
+        // The inline editor owns keys only while it has focus.
+        if (_editorSession is not null && QuickPreviewOverlay.IsKeyboardFocusWithin) return;
 
         if (IsTerminalKeyEvent(e))
         {
@@ -136,7 +136,8 @@ public partial class MainWindow
         // User-defined command shortcuts take precedence so they can be bound
         // freely. Only fire when the current context matches the command's
         // filters (same check as the context menu).
-        if (TryRunCommandShortcut(e))
+        var listingAvailable = !EditorOwnsPane(ActivePane);
+        if (listingAvailable && TryRunCommandShortcut(e))
         {
             e.Handled = true;
             return;
@@ -181,22 +182,22 @@ public partial class MainWindow
             GetActivePathBar().EnterEditMode();
             e.Handled = true;
         }
-        else if (IsShortcut("newFile", e))
+        else if (listingAvailable && IsShortcut("newFile", e))
         {
             if (!InArchiveContext) NewFile();
             e.Handled = true;
         }
-        else if (IsShortcut("newFolder", e))
+        else if (listingAvailable && IsShortcut("newFolder", e))
         {
             if (!InArchiveContext) NewFolder();
             e.Handled = true;
         }
-        else if (IsShortcut("compressToZip", e))
+        else if (listingAvailable && IsShortcut("compressToZip", e))
         {
             if (!InArchiveContext) CompressSelection();
             e.Handled = true;
         }
-        else if (IsShortcut("extractZip", e))
+        else if (listingAvailable && IsShortcut("extractZip", e))
         {
             if (!InArchiveContext) ExtractSelectedArchives();
             e.Handled = true;
@@ -206,22 +207,22 @@ public partial class MainWindow
             Reload(_activeGrid);
             e.Handled = true;
         }
-        else if (IsShortcut("copyItems", e) && !inTextBox)
+        else if (listingAvailable && IsShortcut("copyItems", e) && !inTextBox)
         {
             CopySelection(false);
             e.Handled = true;
         }
-        else if (IsShortcut("cutItems", e) && !inTextBox)
+        else if (listingAvailable && IsShortcut("cutItems", e) && !inTextBox)
         {
             if (!InArchiveContext) CopySelection(true);
             e.Handled = true;
         }
-        else if (IsShortcut("pasteItems", e) && !inTextBox)
+        else if (listingAvailable && IsShortcut("pasteItems", e) && !inTextBox)
         {
             if (!InArchiveContext) PasteIntoActivePane();
             e.Handled = true;
         }
-        else if (IsShortcut("selectAll", e) && !inTextBox)
+        else if (listingAvailable && IsShortcut("selectAll", e) && !inTextBox)
         {
             if (_settings.ViewMode == ViewMode.Icons)
             {
@@ -338,12 +339,12 @@ public partial class MainWindow
             OpenConfigInEditor();
             e.Handled = true;
         }
-        else if (IsShortcut("showProperties", e))
+        else if (listingAvailable && IsShortcut("showProperties", e))
         {
             ShowPropertiesDialog();
             e.Handled = true;
         }
-        else if (IsShortcut("moveToTrash", e))
+        else if (listingAvailable && IsShortcut("moveToTrash", e))
         {
             if (!InArchiveContext)
             {
@@ -358,7 +359,7 @@ public partial class MainWindow
             }
             e.Handled = true;
         }
-        else if (IsShortcut("rename", e) && _activeGrid.SelectedItem is FileItem renameItem && !renameItem.IsParent)
+        else if (listingAvailable && IsShortcut("rename", e) && _activeGrid.SelectedItem is FileItem renameItem && !renameItem.IsParent)
         {
             if (!InArchiveContext) StartRename(_activeGrid, renameItem);
             e.Handled = true;
@@ -395,7 +396,7 @@ public partial class MainWindow
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         ResetListingVimPrefixIfInterrupted(e);
-        if (_editorSession is not null)
+        if (_editorSession is not null && QuickPreviewOverlay.IsKeyboardFocusWithin)
         {
             HandleEditorKey(e);
             return;
@@ -517,6 +518,11 @@ public partial class MainWindow
             return;
         }
 
+        // Keyboard focus can be on a toolbar button or another non-listing
+        // control while the editor still covers the active pane. Do not send
+        // file-list navigation or destructive commands to that hidden list.
+        if (EditorOwnsPane(ActivePane)) return;
+
         // Always own Up / Down / PageUp / PageDown while focus is anywhere
         // inside the active pane (container, row, or cell). Relying on the
         // DataGrid / ListBox built-in handler races with focus settling after
@@ -620,7 +626,9 @@ public partial class MainWindow
         if (panes.Length <= 1) return false;
 
         var focused = Keyboard.FocusedElement as DependencyObject;
-        var index = Array.FindIndex(panes, pane => IsInsidePane(focused, pane));
+        var index = _editorSession is not null && QuickPreviewOverlay.IsKeyboardFocusWithin
+            ? Array.IndexOf(panes, _editorPane)
+            : Array.FindIndex(panes, pane => IsInsidePane(focused, pane));
         if (index < 0) return false;
 
         var direction = backwards ? -1 : 1;
@@ -657,6 +665,7 @@ public partial class MainWindow
         var grid = GridOf(pane);
         var iconView = IconViewOf(pane);
         UpdateActivePane(grid);
+        if (TryFocusEditor(pane)) return;
         ResumeListingPreview();
 
         // Ensure something is selected so Up / Down have a starting point.

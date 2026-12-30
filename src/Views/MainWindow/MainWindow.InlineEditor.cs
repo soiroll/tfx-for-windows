@@ -12,6 +12,7 @@ public partial class MainWindow
     private enum EditorMode { Normal, Insert, Visual, VisualLine }
 
     private EditorFileSession? _editorSession;
+    private Pane _editorPane;
     private EditorMode _editorMode;
     private bool _editorClosePromptOpen;
     private char _editorPrompt;
@@ -23,9 +24,21 @@ public partial class MainWindow
     private int _editorVisualPosition;
     private int? _editorPreferredColumn;
 
+    private bool EditorOwnsPane(Pane pane) => _editorSession is not null && _editorPane == pane;
+
+    private bool TryCloseEditorForPane(Pane pane) => !EditorOwnsPane(pane) || TryCloseEditor();
+
+    private bool TryFocusEditor(Pane pane)
+    {
+        if (!EditorOwnsPane(pane)) return false;
+        FocusElement(_editorPrompt == '\0' ? QuickEditorText : QuickEditorCommand);
+        return true;
+    }
+
     private void OpenEditor(EditorFileSession session)
     {
         _editorSession = session;
+        _editorPane = ActivePane;
         _editorMode = EditorMode.Normal;
         _editorPrefix = '\0';
         _editorPrompt = '\0';
@@ -52,13 +65,30 @@ public partial class MainWindow
         QuickEditorText.TextChanged += Editor_TextChanged;
         QuickEditorText.SelectionChanged += Editor_CursorSelectionChanged;
         QuickEditorText.LayoutUpdated += Editor_CursorLayoutUpdated;
-        PreviewMouseDown += Editor_PreviewMouseDown;
+        QuickEditorText.PreviewMouseDown += Editor_PreviewMouseDown;
+        QuickEditorText.GotKeyboardFocus += Editor_GotKeyboardFocus;
+        QuickEditorCommand.GotKeyboardFocus += Editor_GotKeyboardFocus;
         UpdateEditorHeader();
-        QuickEditorText.Focus();
+        TryFocusEditor(_editorPane);
+        // The editor covers this listing. Disabling its underlying controls
+        // also prevents clicks through the overlay's margin and hidden focus.
+        GridOf(_editorPane).IsEnabled = false;
+        IconViewOf(_editorPane).IsEnabled = false;
         UpdateEditorCursor();
     }
 
+    private void Editor_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_editorSession is not null && ActivePane != _editorPane)
+            UpdateActivePane(GridOf(_editorPane));
+    }
+
     private void Editor_TextChanged(object sender, TextChangedEventArgs e) => UpdateEditorHeader();
+
+    private void Editor_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_editorMode is EditorMode.Visual or EditorMode.VisualLine) SetEditorMode(EditorMode.Normal);
+    }
 
     private void UpdateEditorHeader()
     {
@@ -74,23 +104,11 @@ public partial class MainWindow
         QuickPreviewMeta.Text = mode + changed;
     }
 
-    private void Editor_PreviewMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (_editorSession is null || _editorClosePromptOpen) return;
-        if (IsInside(e.OriginalSource as DependencyObject, QuickPreviewOverlay))
-        {
-            if (_editorMode is EditorMode.Visual or EditorMode.VisualLine &&
-                IsInside(e.OriginalSource as DependencyObject, QuickEditorText)) SetEditorMode(EditorMode.Normal);
-            return;
-        }
-
-        if (!TryCloseEditor()) e.Handled = true;
-    }
-
     private bool TryCloseEditor()
     {
         if (_editorSession is not { } session) return true;
         if (_editorClosePromptOpen) return false;
+        var restoreEditorFocus = QuickPreviewOverlay.IsKeyboardFocusWithin;
         if (session.IsDirty(QuickEditorText.Text))
         {
             _editorClosePromptOpen = true;
@@ -108,17 +126,31 @@ public partial class MainWindow
             if (decision == EditorUnsavedDialog.Choice.Cancel) return false;
             if (decision == EditorUnsavedDialog.Choice.Save && !SaveEditor()) return false;
         }
-        CloseEditor();
+        CloseEditor(restoreEditorFocus);
         return true;
     }
 
-    private void CloseEditor()
+    private void CloseEditor(bool restoreEditorFocus = true)
     {
+        QuickEditorText.GotKeyboardFocus -= Editor_GotKeyboardFocus;
+        QuickEditorCommand.GotKeyboardFocus -= Editor_GotKeyboardFocus;
+        GridOf(_editorPane).IsEnabled = true;
+        IconViewOf(_editorPane).IsEnabled = true;
+        // Move keyboard focus off the editor before collapsing its controls.
+        // WPF can otherwise clear focus during the editor's visibility change.
+        // The active pane may have changed while the editor was open, so return
+        // to the pane that owns this editor when closing it from the keyboard.
+        if (restoreEditorFocus)
+        {
+            UpdateActivePane(GridOf(_editorPane));
+            FocusElement(_settings.ViewMode == ViewMode.Icons ? IconViewOf(_editorPane) : GridOf(_editorPane));
+        }
+
         QuickEditorText.TextChanged -= Editor_TextChanged;
         QuickEditorText.SelectionChanged -= Editor_CursorSelectionChanged;
         QuickEditorText.LayoutUpdated -= Editor_CursorLayoutUpdated;
+        QuickEditorText.PreviewMouseDown -= Editor_PreviewMouseDown;
         QuickEditorCursor.Visibility = Visibility.Collapsed;
-        PreviewMouseDown -= Editor_PreviewMouseDown;
         _editorSession = null;
         _editorPrefix = '\0';
         _editorPrompt = '\0';
@@ -132,7 +164,23 @@ public partial class MainWindow
         Grid.SetRow(QuickPreviewOverlay, 0);
         Grid.SetColumnSpan(QuickPreviewOverlay, 3);
         Grid.SetRowSpan(QuickPreviewOverlay, 3);
-        FocusActiveListing();
+        // The normal pane focus path retries selected-item focus while the
+        // listing containers are realized, in both details and icons views.
+        if (restoreEditorFocus)
+        {
+            var pane = _editorPane;
+            FocusPane(pane);
+            var focusAfterClose = Keyboard.FocusedElement;
+            // Visibility changes can leave keyboard focus on the window or
+            // clear it. Reacquire the listing even if its first focus failed.
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+            {
+                if (_editorSession is null && IsActive && ActivePane == pane && !IsFocusInActiveListing() &&
+                    (Keyboard.FocusedElement is null || Keyboard.FocusedElement == this ||
+                        Keyboard.FocusedElement == focusAfterClose))
+                    FocusPane(pane);
+            }));
+        }
     }
 
     private bool SaveEditor()
@@ -210,7 +258,7 @@ public partial class MainWindow
         }
         if (e.Key == Key.Tab)
         {
-            if (TryCloseEditor()) HandleTabFocusCycle(Keyboard.Modifiers == ModifierKeys.Shift);
+            HandleTabFocusCycle(Keyboard.Modifiers == ModifierKeys.Shift);
             e.Handled = true;
             return;
         }
